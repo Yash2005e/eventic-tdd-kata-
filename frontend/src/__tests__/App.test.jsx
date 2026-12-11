@@ -79,13 +79,15 @@ describe('Eventic Frontend App', () => {
 
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /Demo User/i }));
-    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+    const signInButtons = screen.getAllByRole('button', { name: /^Sign In$/i });
+    fireEvent.click(signInButtons[signInButtons.length - 1]);
 
     await waitFor(() => {
       expect(screen.getByText(/Indie Acoustic Night/i)).toBeInTheDocument();
     });
 
-    const qtyInput = screen.getByRole('spinbutton');
+    const spinbuttons = screen.getAllByRole('spinbutton');
+    const qtyInput = spinbuttons[spinbuttons.length - 1];
     fireEvent.change(qtyInput, { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: /^Book$/i }));
 
