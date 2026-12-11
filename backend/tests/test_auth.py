@@ -1,39 +1,4 @@
-import os
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
-from app.database import Base, get_db
-from app.main import app
-
-TEST_DATABASE_URL = "sqlite:///./test_eventic.db"
-engine = create_engine(TEST_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-
-def override_get_db():
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-@pytest.fixture(autouse=True)
-def setup_db():
-    Base.metadata.create_all(bind=engine)
-    app.dependency_overrides[get_db] = override_get_db
-    yield
-    Base.metadata.drop_all(bind=engine)
-    if os.path.exists("./test_eventic.db"):
-        os.remove("./test_eventic.db")
-
-
-client = TestClient(app)
-
-
-def test_register_user_success():
+def test_register_user_success(client):
     response = client.post(
         "/api/auth/register",
         json={
@@ -50,7 +15,7 @@ def test_register_user_success():
     assert "password" not in data
 
 
-def test_register_duplicate_email_fails():
+def test_register_duplicate_email_fails(client):
     payload = {
         "name": "Yash Patil",
         "email": "yash@example.com",
@@ -63,7 +28,7 @@ def test_register_duplicate_email_fails():
     assert duplicate.status_code == 400
 
 
-def test_login_returns_jwt_token():
+def test_login_returns_jwt_token(client):
     client.post(
         "/api/auth/register",
         json={
@@ -85,7 +50,7 @@ def test_login_returns_jwt_token():
     assert data["token_type"] == "bearer"
 
 
-def test_login_invalid_credentials_fails():
+def test_login_invalid_credentials_fails(client):
     response = client.post(
         "/api/auth/login",
         json={
