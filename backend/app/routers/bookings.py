@@ -153,7 +153,9 @@ def book_event_tickets(
                 detail="Cannot book tickets for an event that has already started or passed",
             )
 
-        pre_book_seats = event.seats_available
+        if event.initial_seats is None:
+            event.initial_seats = event.seats_available
+
         result = db.execute(
             update(Event)
             .where(Event.id == event_id, Event.seats_available >= payload.tickets)
@@ -167,8 +169,7 @@ def book_event_tickets(
             )
 
         db.refresh(event)
-        # Measure scarcity against initial capacity (inferred from highest observed capacity)
-        baseline_seats = max(pre_book_seats, event.seats_available + payload.tickets)
+        baseline_seats = event.initial_seats or (event.seats_available + payload.tickets)
         unit_price = PricingPolicy.calculate_unit_price(
             base_price=event.ticket_price,
             seats_available=event.seats_available,
@@ -341,6 +342,7 @@ def add_event_seats(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
         event.seats_available += payload.seats
+        event.initial_seats = (event.initial_seats or event.seats_available) + payload.seats
         _record_audit(
             db,
             action="SEATS_ADDED",
