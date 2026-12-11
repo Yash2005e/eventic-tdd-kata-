@@ -20,29 +20,31 @@ def _to_utc(dt: datetime) -> datetime:
 
 @router.post("", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
 def create_event(
-    event_in: EventCreate,
+    payload: EventCreate,
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    existing = db.query(Event).filter(Event.event_code == event_in.event_code).first()
+    existing = db.query(Event).filter(Event.event_code == payload.event_code).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Event code '{event_in.event_code}' already exists",
+            detail="Event code already exists",
         )
-    new_event = Event(
-        event_code=event_in.event_code,
-        name=event_in.name,
-        venue=event_in.venue,
-        category=event_in.category,
-        date_time=_to_utc(event_in.date_time),
-        ticket_price=event_in.ticket_price,
-        seats_available=event_in.seats_available,
+
+    event = Event(
+        event_code=payload.event_code,
+        name=payload.name,
+        venue=payload.venue,
+        category=payload.category,
+        date_time=_to_utc(payload.date_time),
+        ticket_price=payload.ticket_price,
+        seats_available=payload.seats_available,
+        initial_seats=payload.seats_available,
     )
-    db.add(new_event)
+    db.add(event)
     db.commit()
-    db.refresh(new_event)
-    return new_event
+    db.refresh(event)
+    return event
 
 
 @router.get("", response_model=List[EventResponse])
@@ -52,47 +54,52 @@ def list_upcoming_events(
 ):
     now = datetime.now(timezone.utc)
     events = db.query(Event).order_by(Event.date_time.asc()).all()
-    return [e for e in events if _to_utc(e.date_time) > now]
+    return [ev for ev in events if _to_utc(ev.date_time) > now]
 
 
 @router.get("/search", response_model=List[EventResponse])
 def search_events(
-    name: Optional[str] = Query(None),
-    venue: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-    start_date: Optional[datetime] = Query(None),
-    end_date: Optional[datetime] = Query(None),
-    min_price: Optional[float] = Query(None),
-    max_price: Optional[float] = Query(None),
+    name: Optional[str] = Query(default=None),
+    venue: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    start_date: Optional[datetime] = Query(default=None),
+    end_date: Optional[datetime] = Query(default=None),
+    min_price: Optional[float] = Query(default=None),
+    max_price: Optional[float] = Query(default=None),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    query = db.query(Event)
-    if name:
-        query = query.filter(Event.name.ilike(f"%{name}%"))
-    if venue:
-        query = query.filter(Event.venue.ilike(f"%{venue}%"))
-    if category:
-        query = query.filter(Event.category.ilike(f"%{category}%"))
-    if min_price is not None:
-        query = query.filter(Event.ticket_price >= min_price)
-    if max_price is not None:
-        query = query.filter(Event.ticket_price <= max_price)
+    events = db.query(Event).order_by(Event.date_time.asc()).all()
+    results = []
 
-    results = query.order_by(Event.date_time.asc()).all()
-    if start_date:
-        start_utc = _to_utc(start_date)
-        results = [e for e in results if _to_utc(e.date_time) >= start_utc]
-    if end_date:
-        end_utc = _to_utc(end_date)
-        results = [e for e in results if _to_utc(e.date_time) <= end_utc]
+    start_utc = _to_utc(start_date) if start_date else None
+    end_utc = _to_utc(end_date) if end_date else None
+
+    for ev in events:
+        ev_dt = _to_utc(ev.date_time)
+        if name and name.lower() not in ev.name.lower():
+            continue
+        if venue and venue.lower() not in ev.venue.lower():
+            continue
+        if category and category.lower() != ev.category.lower():
+            continue
+        if start_utc and ev_dt < start_utc:
+            continue
+        if end_utc and ev_dt > end_utc:
+            continue
+        if min_price is not None and ev.ticket_price < min_price:
+            continue
+        if max_price is not None and ev.ticket_price > max_price:
+            continue
+        results.append(ev)
+
     return results
 
 
 @router.put("/{event_id}", response_model=EventResponse)
 def update_event(
     event_id: int,
-    event_in: EventUpdate,
+    payload: EventUpdate,
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
@@ -100,19 +107,12 @@ def update_event(
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    update_data = event_in.model_dump(exclude_unset=True)
-    if "event_code" in update_data and update_data["event_code"] != event.event_code:
-        dup = db.query(Event).filter(Event.event_code == update_data["event_code"]).first()
-        if dup:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Event code '{update_data['event_code']}' already exists",
-            )
-    if "date_time" in update_data and update_data["date_time"] is not None:
-        update_data["date_time"] = _to_utc(update_data["date_time"])
+    updates = payload.model_dump(exclude_unset=True)
+    if "date_time" in updates and updates["date_time"] is not None:
+        updates["date_time"] = _to_utc(updates["date_time"])
 
-    for key, value in update_data.items():
-        setattr(event, key, value)
+    for field, value in updates.items():
+        setattr(event, field, value)
 
     db.commit()
     db.refresh(event)
@@ -128,6 +128,7 @@ def delete_event(
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+
     db.delete(event)
     db.commit()
     return None

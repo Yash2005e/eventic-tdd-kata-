@@ -6,10 +6,11 @@ class Event(Base):
     __tablename__ = "events"
 
     id = Column(Integer, primary_key=True, index=True)
-    event_code = Column(String, unique=True, index=True, nullable=False)
-    name = Column(String, index=True, nullable=False)
-    venue = Column(String, index=True, nullable=False)
-    category = Column(String, index=True, nullable=False)
-    date_time = Column(DateTime(timezone=True), nullable=False)
+    event_code = Column(String, unique=True, nullable=False, index=True)
+    name = Column(String, nullable=False, index=True)
+    venue = Column(String, nullable=False, index=True)
+    category = Column(String, nullable=False, index=True)
+    date_time = Column(DateTime(timezone=True), nullable=False, index=True)
     ticket_price = Column(Float, nullable=False)
     seats_available = Column(Integer, nullable=False)
+    initial_seats = Column(Integer, nullable=True)
