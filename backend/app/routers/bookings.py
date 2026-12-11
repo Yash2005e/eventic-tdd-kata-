@@ -1,5 +1,5 @@
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import update
@@ -8,10 +8,17 @@ from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.models.booking import Booking
 from app.models.event import Event
+from app.models.hold_waitlist import SeatHold, WaitlistEntry
 from app.models.idempotency import IdempotencyRecord
 from app.models.user import User
 from app.schemas.booking import AddSeatsRequest, BookingCreate, BookingResponse
 from app.schemas.event import EventResponse
+from app.schemas.hold_waitlist import (
+    SeatHoldCreate,
+    SeatHoldResponse,
+    WaitlistCreate,
+    WaitlistResponse,
+)
 from app.services.auth_deps import get_current_user, require_admin
 
 router = APIRouter(tags=["Bookings"])
@@ -22,6 +29,52 @@ def _to_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _release_expired_holds(db: Session, event_id: Optional[int] = None) -> None:
+    now = datetime.now(timezone.utc)
+    query = db.query(SeatHold).filter(SeatHold.status == "active")
+    if event_id is not None:
+        query = query.filter(SeatHold.event_id == event_id)
+
+    active_holds = query.all()
+    for hold in active_holds:
+        if _to_utc(hold.expires_at) <= now:
+            hold.status = "expired"
+            db.execute(
+                update(Event)
+                .where(Event.id == hold.event_id)
+                .values(seats_available=Event.seats_available + hold.tickets)
+            )
+
+
+def _promote_waitlist(db: Session, event: Event) -> None:
+    waiting_entries = (
+        db.query(WaitlistEntry)
+        .filter(WaitlistEntry.event_id == event.id, WaitlistEntry.status == "waiting")
+        .order_by(WaitlistEntry.created_at.asc(), WaitlistEntry.id.asc())
+        .all()
+    )
+
+    for entry in waiting_entries:
+        db.refresh(event)
+        if event.seats_available >= entry.tickets:
+            result = db.execute(
+                update(Event)
+                .where(Event.id == event.id, Event.seats_available >= entry.tickets)
+                .values(seats_available=Event.seats_available - entry.tickets)
+            )
+            if result.rowcount > 0:
+                entry.status = "promoted"
+                promoted_booking = Booking(
+                    user_id=entry.user_id,
+                    event_id=event.id,
+                    tickets=entry.tickets,
+                    total_price=round(event.ticket_price * entry.tickets, 2),
+                    booked_at=datetime.now(timezone.utc),
+                    status="confirmed",
+                )
+                db.add(promoted_booking)
 
 
 @router.post("/api/events/{event_id}/book", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
@@ -57,6 +110,8 @@ def book_event_tickets(
                     .first()
                 )
                 return existing_booking
+
+        _release_expired_holds(db, event_id=event_id)
 
         event = db.query(Event).filter(Event.id == event_id).first()
         if not event:
@@ -106,6 +161,118 @@ def book_event_tickets(
         return booking
 
 
+@router.post("/api/events/{event_id}/hold", response_model=SeatHoldResponse, status_code=status.HTTP_201_CREATED)
+def create_seat_hold(
+    event_id: int,
+    payload: SeatHoldCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    with _booking_lock:
+        _release_expired_holds(db, event_id=event_id)
+
+        event = db.query(Event).filter(Event.id == event_id).first()
+        if not event:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+
+        if _to_utc(event.date_time) <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot hold seats for an event that has already started or passed",
+            )
+
+        result = db.execute(
+            update(Event)
+            .where(Event.id == event_id, Event.seats_available >= payload.tickets)
+            .values(seats_available=Event.seats_available - payload.tickets)
+        )
+        if result.rowcount == 0:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Not enough seats available to hold",
+            )
+
+        now = datetime.now(timezone.utc)
+        hold = SeatHold(
+            user_id=current_user.id,
+            event_id=event.id,
+            tickets=payload.tickets,
+            created_at=now,
+            expires_at=now + timedelta(minutes=payload.ttl_minutes),
+            status="active",
+        )
+        db.add(hold)
+        db.commit()
+        db.refresh(hold)
+        return hold
+
+
+@router.post("/api/holds/{hold_id}/confirm", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
+def confirm_seat_hold(
+    hold_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    with _booking_lock:
+        hold = db.query(SeatHold).filter(SeatHold.id == hold_id).first()
+        if not hold:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seat hold not found")
+
+        if hold.user_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your seat hold")
+
+        _release_expired_holds(db, event_id=hold.event_id)
+        db.refresh(hold)
+
+        if hold.status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot confirm hold with status '{hold.status}'",
+            )
+
+        event = db.query(Event).filter(Event.id == hold.event_id).first()
+        hold.status = "confirmed"
+        booking = Booking(
+            user_id=current_user.id,
+            event_id=event.id,
+            tickets=hold.tickets,
+            total_price=round(event.ticket_price * hold.tickets, 2),
+            booked_at=datetime.now(timezone.utc),
+            status="confirmed",
+        )
+        db.add(booking)
+        db.commit()
+        db.refresh(booking)
+        return booking
+
+
+@router.post("/api/events/{event_id}/waitlist", response_model=WaitlistResponse, status_code=status.HTTP_201_CREATED)
+def join_event_waitlist(
+    event_id: int,
+    payload: WaitlistCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    with _booking_lock:
+        _release_expired_holds(db, event_id=event_id)
+        event = db.query(Event).filter(Event.id == event_id).first()
+        if not event:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+
+        entry = WaitlistEntry(
+            user_id=current_user.id,
+            event_id=event.id,
+            tickets=payload.tickets,
+            created_at=datetime.now(timezone.utc),
+            status="waiting",
+        )
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        return entry
+
+
 @router.post("/api/events/{event_id}/add-seats", response_model=EventResponse)
 def add_event_seats(
     event_id: int,
@@ -119,6 +286,7 @@ def add_event_seats(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
         event.seats_available += payload.seats
+        _promote_waitlist(db, event)
         db.commit()
         db.refresh(event)
         return event
@@ -178,6 +346,12 @@ def cancel_booking(
             .where(Event.id == booking.event_id)
             .values(seats_available=Event.seats_available + booking.tickets)
         )
+        db.flush()
+
+        event = db.query(Event).filter(Event.id == booking.event_id).first()
+        if event:
+            _promote_waitlist(db, event)
+
         db.commit()
         db.refresh(booking)
         return booking
