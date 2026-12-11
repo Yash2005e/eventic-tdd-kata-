@@ -21,12 +21,12 @@ def test_surge_pricing_applies_when_inventory_runs_low(client, admin_headers, us
         headers=admin_headers,
     ).json()
 
-    # Book 8 seats -> 2 seats left (20% remaining -> <25%, so +15% surge = $115/ticket)
-    b1 = client.post(f"/api/events/{event['id']}/book", json={"tickets": 8}, headers=user_headers)
+    # Book 7 seats -> 3 seats left (30% remaining -> base $100/ticket)
+    b1 = client.post(f"/api/events/{event['id']}/book", json={"tickets": 7}, headers=user_headers)
     assert b1.status_code == 201
-    assert b1.json()["total_price"] == 800.0
+    assert b1.json()["total_price"] == 700.0
 
-    # Book 1 more seat -> 1 seat left (10% remaining -> <25% surge = $115)
+    # Book 1 more seat -> 2 seats left (20% remaining -> <25% surge = $115/ticket)
     b2 = client.post(f"/api/events/{event['id']}/book", json={"tickets": 1}, headers=user_headers)
     assert b2.status_code == 201
     assert b2.json()["total_price"] == 115.0
