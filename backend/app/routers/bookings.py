@@ -6,11 +6,13 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
+from app.models.audit_log import AuditLog
 from app.models.booking import Booking
 from app.models.event import Event
 from app.models.hold_waitlist import SeatHold, WaitlistEntry
 from app.models.idempotency import IdempotencyRecord
 from app.models.user import User
+from app.schemas.audit_log import AuditLogResponse
 from app.schemas.booking import AddSeatsRequest, BookingCreate, BookingResponse
 from app.schemas.event import EventResponse
 from app.schemas.hold_waitlist import (
@@ -20,6 +22,7 @@ from app.schemas.hold_waitlist import (
     WaitlistResponse,
 )
 from app.services.auth_deps import get_current_user, require_admin
+from app.services.pricing import PricingPolicy
 
 router = APIRouter(tags=["Bookings"])
 _booking_lock = threading.Lock()
@@ -31,14 +34,31 @@ def _to_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _record_audit(
+    db: Session,
+    action: str,
+    details: str,
+    actor_user_id: Optional[int] = None,
+    event_id: Optional[int] = None,
+) -> None:
+    db.add(
+        AuditLog(
+            action=action,
+            actor_user_id=actor_user_id,
+            event_id=event_id,
+            details=details,
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+
+
 def _release_expired_holds(db: Session, event_id: Optional[int] = None) -> None:
     now = datetime.now(timezone.utc)
     query = db.query(SeatHold).filter(SeatHold.status == "active")
     if event_id is not None:
         query = query.filter(SeatHold.event_id == event_id)
 
-    active_holds = query.all()
-    for hold in active_holds:
+    for hold in query.all():
         if _to_utc(hold.expires_at) <= now:
             hold.status = "expired"
             db.execute(
@@ -66,15 +86,26 @@ def _promote_waitlist(db: Session, event: Event) -> None:
             )
             if result.rowcount > 0:
                 entry.status = "promoted"
+                db.refresh(event)
+                unit_price = PricingPolicy.calculate_unit_price(
+                    event.ticket_price, event.seats_available, max(event.seats_available + entry.tickets, 1)
+                )
                 promoted_booking = Booking(
                     user_id=entry.user_id,
                     event_id=event.id,
                     tickets=entry.tickets,
-                    total_price=round(event.ticket_price * entry.tickets, 2),
+                    total_price=round(unit_price * entry.tickets, 2),
                     booked_at=datetime.now(timezone.utc),
                     status="confirmed",
                 )
                 db.add(promoted_booking)
+                _record_audit(
+                    db,
+                    action="WAITLIST_PROMOTED",
+                    details=f"Promoted waitlist entry #{entry.id} for {entry.tickets} ticket(s)",
+                    actor_user_id=entry.user_id,
+                    event_id=event.id,
+                )
 
 
 @router.post("/api/events/{event_id}/book", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
@@ -103,13 +134,12 @@ def book_event_tickets(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="Idempotency-Key already used with a different booking payload",
                     )
-                existing_booking = (
+                return (
                     db.query(Booking)
                     .options(joinedload(Booking.event))
                     .filter(Booking.id == existing_record.booking_id)
                     .first()
                 )
-                return existing_booking
 
         _release_expired_holds(db, event_id=event_id)
 
@@ -123,6 +153,7 @@ def book_event_tickets(
                 detail="Cannot book tickets for an event that has already started or passed",
             )
 
+        pre_book_seats = event.seats_available
         result = db.execute(
             update(Event)
             .where(Event.id == event_id, Event.seats_available >= payload.tickets)
@@ -135,16 +166,33 @@ def book_event_tickets(
                 detail="Not enough seats available",
             )
 
+        db.refresh(event)
+        # Measure scarcity against initial capacity (inferred from highest observed capacity)
+        baseline_seats = max(pre_book_seats, event.seats_available + payload.tickets)
+        unit_price = PricingPolicy.calculate_unit_price(
+            base_price=event.ticket_price,
+            seats_available=event.seats_available,
+            initial_seats=baseline_seats,
+        )
+
         booking = Booking(
             user_id=current_user.id,
             event_id=event.id,
             tickets=payload.tickets,
-            total_price=round(event.ticket_price * payload.tickets, 2),
+            total_price=round(unit_price * payload.tickets, 2),
             booked_at=datetime.now(timezone.utc),
             status="confirmed",
         )
         db.add(booking)
         db.flush()
+
+        _record_audit(
+            db,
+            action="BOOKING_CONFIRMED",
+            details=f"Confirmed booking #{booking.id} for {payload.tickets} ticket(s) at ${unit_price}/ea",
+            actor_user_id=current_user.id,
+            event_id=event.id,
+        )
 
         if idempotency_key:
             db.add(
@@ -242,6 +290,13 @@ def confirm_seat_hold(
             status="confirmed",
         )
         db.add(booking)
+        _record_audit(
+            db,
+            action="BOOKING_CONFIRMED",
+            details=f"Confirmed hold #{hold.id} into booking for {hold.tickets} ticket(s)",
+            actor_user_id=current_user.id,
+            event_id=event.id,
+        )
         db.commit()
         db.refresh(booking)
         return booking
@@ -278,7 +333,7 @@ def add_event_seats(
     event_id: int,
     payload: AddSeatsRequest,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin_user: User = Depends(require_admin),
 ):
     with _booking_lock:
         event = db.query(Event).filter(Event.id == event_id).first()
@@ -286,6 +341,13 @@ def add_event_seats(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
         event.seats_available += payload.seats
+        _record_audit(
+            db,
+            action="SEATS_ADDED",
+            details=f"Admin added {payload.seats} seats",
+            actor_user_id=admin_user.id,
+            event_id=event.id,
+        )
         _promote_waitlist(db, event)
         db.commit()
         db.refresh(event)
@@ -346,6 +408,13 @@ def cancel_booking(
             .where(Event.id == booking.event_id)
             .values(seats_available=Event.seats_available + booking.tickets)
         )
+        _record_audit(
+            db,
+            action="BOOKING_CANCELLED",
+            details=f"Cancelled booking #{booking.id} and restored {booking.tickets} seat(s)",
+            actor_user_id=current_user.id,
+            event_id=booking.event_id,
+        )
         db.flush()
 
         event = db.query(Event).filter(Event.id == booking.event_id).first()
@@ -355,3 +424,11 @@ def cancel_booking(
         db.commit()
         db.refresh(booking)
         return booking
+
+
+@router.get("/api/admin/audit-logs", response_model=List[AuditLogResponse])
+def list_audit_logs(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    return db.query(AuditLog).order_by(AuditLog.id.desc()).all()
