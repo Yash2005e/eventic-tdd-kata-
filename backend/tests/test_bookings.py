@@ -156,3 +156,33 @@ def test_concurrent_bookings_never_oversell(client, admin_headers, user_headers)
 
     events = client.get("/api/events", headers=user_headers).json()
     assert events[0]["seats_available"] == 0
+
+
+def test_idempotent_booking_returns_same_booking_without_double_deduction(client, admin_headers, user_headers):
+    event = create_sample_event(client, admin_headers, code="IDEM-1", price=100.0, seats=10)
+    headers = {**user_headers, "Idempotency-Key": "req-abc-123"}
+
+    first = client.post(f"/api/events/{event['id']}/book", json={"tickets": 2}, headers=headers)
+    assert first.status_code == 201
+    first_booking = first.json()
+
+    # Retry with same Idempotency-Key and identical payload
+    retry = client.post(f"/api/events/{event['id']}/book", json={"tickets": 2}, headers=headers)
+    assert retry.status_code == 201
+    assert retry.json()["id"] == first_booking["id"]
+
+    # Seats must only have been deducted once (10 - 2 = 8)
+    events = client.get("/api/events", headers=user_headers).json()
+    assert events[0]["seats_available"] == 8
+
+
+def test_idempotency_key_conflict_on_different_payload(client, admin_headers, user_headers):
+    event = create_sample_event(client, admin_headers, code="IDEM-2", price=50.0, seats=10)
+    headers = {**user_headers, "Idempotency-Key": "req-conflict-999"}
+
+    first = client.post(f"/api/events/{event['id']}/book", json={"tickets": 1}, headers=headers)
+    assert first.status_code == 201
+
+    # Reusing the same key with different ticket count must fail with 409 Conflict
+    conflict = client.post(f"/api/events/{event['id']}/book", json={"tickets": 3}, headers=headers)
+    assert conflict.status_code == 409
