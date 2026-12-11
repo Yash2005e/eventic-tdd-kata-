@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.database import Base, engine
-from app.models import booking, event, user  # noqa: F401
+from app.models import booking, event, idempotency, user  # noqa: F401
 from app.routers import auth, bookings, events
 
 Base.metadata.create_all(bind=engine)
