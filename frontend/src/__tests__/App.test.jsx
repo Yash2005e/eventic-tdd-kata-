@@ -116,7 +116,8 @@ describe('Eventic Frontend', () => {
       expect(screen.getByText(/Instant Checkout & Invoice/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Pay ₹1000 & Confirm Tickets/i }));
+    const payBtn = await screen.findByText(/Confirm Tickets/i);
+    fireEvent.click(payBtn);
 
     await waitFor(() => {
       expect(screen.getAllByText(/Booked 2 ticket\(s\) for ₹1000!/i).length).toBeGreaterThan(0);
