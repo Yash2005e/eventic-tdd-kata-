@@ -10,3 +10,7 @@ class User(Base):
     email = Column(String, unique=True, index=True, nullable=False)
     hashed_password = Column(String, nullable=False)
     role = Column(String, default="user", nullable=False)  # "user" or "admin"
+    age = Column(Integer, nullable=True)
+    contact_no = Column(String, nullable=True)
+    location = Column(String, default="Pune", nullable=True)
+    interests = Column(String, default="", nullable=True)

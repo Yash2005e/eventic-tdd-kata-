@@ -12,6 +12,7 @@ from app.models.event import Event
 from app.models.hold_waitlist import SeatHold, WaitlistEntry
 from app.models.idempotency import IdempotencyRecord
 from app.models.user import User
+from app.models.wishlist import WishlistItem
 from app.schemas.audit_log import AuditLogResponse
 from app.schemas.booking import AddSeatsRequest, BookingCreate, BookingResponse
 from app.schemas.event import EventResponse
@@ -434,3 +435,112 @@ def list_audit_logs(
     _: User = Depends(require_admin),
 ):
     return db.query(AuditLog).order_by(AuditLog.id.desc()).all()
+
+
+@router.post("/api/holds/{hold_id}/release", response_model=SeatHoldResponse)
+def release_seat_hold(
+    hold_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    with _booking_lock:
+        hold = db.query(SeatHold).filter(SeatHold.id == hold_id).first()
+        if not hold:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seat hold not found")
+        if hold.user_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your seat hold")
+
+        if hold.status == "active":
+            hold.status = "released"
+            db.execute(
+                update(Event)
+                .where(Event.id == hold.event_id)
+                .values(seats_available=Event.seats_available + hold.tickets)
+            )
+            _record_audit(
+                db,
+                action="HOLD_RELEASED",
+                details=f"Released hold #{hold.id} and refilled {hold.tickets} seat(s)",
+                actor_user_id=current_user.id,
+                event_id=hold.event_id,
+            )
+            db.flush()
+            event = db.query(Event).filter(Event.id == hold.event_id).first()
+            if event:
+                _promote_waitlist(db, event)
+            db.commit()
+            db.refresh(hold)
+
+        return hold
+
+
+@router.get("/api/wishlist")
+def get_my_wishlist(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    items = db.query(WishlistItem).filter(WishlistItem.user_id == current_user.id).all()
+    return {"event_ids": [i.event_id for i in items]}
+
+
+@router.post("/api/wishlist/{event_id}")
+def toggle_wishlist_item(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    existing = (
+        db.query(WishlistItem)
+        .filter(WishlistItem.user_id == current_user.id, WishlistItem.event_id == event_id)
+        .first()
+    )
+    if existing:
+        db.delete(existing)
+    else:
+        db.add(WishlistItem(user_id=current_user.id, event_id=event_id))
+    db.commit()
+    items = db.query(WishlistItem).filter(WishlistItem.user_id == current_user.id).all()
+    return {"event_ids": [i.event_id for i in items]}
+
+
+@router.get("/api/admin/analytics")
+def get_admin_analytics(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    events = db.query(Event).all()
+    confirmed = db.query(Booking).filter(Booking.status == "confirmed").all()
+    cancelled_count = db.query(Booking).filter(Booking.status == "cancelled").count()
+    active_holds_count = db.query(SeatHold).filter(SeatHold.status == "active").count()
+    waiting_count = db.query(WaitlistEntry).filter(WaitlistEntry.status == "waiting").count()
+
+    total_revenue = round(sum(b.total_price for b in confirmed), 2)
+    total_tickets_sold = sum(b.tickets for b in confirmed)
+
+    event_map = {e.id: e for e in events}
+    cat_stats = {}
+    event_rev = {}
+
+    for b in confirmed:
+        ev = event_map.get(b.event_id)
+        cat = ev.category if ev else "other"
+        cat_stats.setdefault(cat, {"category": cat, "revenue": 0.0, "tickets": 0})
+        cat_stats[cat]["revenue"] = round(cat_stats[cat]["revenue"] + b.total_price, 2)
+        cat_stats[cat]["tickets"] += b.tickets
+
+        if ev:
+            event_rev.setdefault(ev.id, {"event_id": ev.id, "name": ev.name, "city": ev.city, "revenue": 0.0, "tickets_sold": 0, "seats_left": ev.seats_available})
+            event_rev[ev.id]["revenue"] = round(event_rev[ev.id]["revenue"] + b.total_price, 2)
+            event_rev[ev.id]["tickets_sold"] += b.tickets
+
+    return {
+        "total_revenue": total_revenue,
+        "total_tickets_sold": total_tickets_sold,
+        "total_events": len(events),
+        "confirmed_bookings": len(confirmed),
+        "cancelled_bookings": cancelled_count,
+        "active_holds": active_holds_count,
+        "waitlist_waiting": waiting_count,
+        "by_category": list(cat_stats.values()),
+        "top_events": sorted(event_rev.values(), key=lambda x: x["revenue"], reverse=True),
+    }

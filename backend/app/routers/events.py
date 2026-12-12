@@ -18,6 +18,13 @@ def _to_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _infer_city(venue: str, explicit_city: Optional[str]) -> str:
+    if explicit_city and explicit_city.strip():
+        return explicit_city.strip()
+    parts = [p.strip() for p in venue.split(",") if p.strip()]
+    return parts[-1] if parts else "Pune"
+
+
 @router.post("", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
 def create_event(
     payload: EventCreate,
@@ -35,7 +42,9 @@ def create_event(
         event_code=payload.event_code,
         name=payload.name,
         venue=payload.venue,
+        city=_infer_city(payload.venue, payload.city),
         category=payload.category,
+        image_url=payload.image_url,
         date_time=_to_utc(payload.date_time),
         ticket_price=payload.ticket_price,
         seats_available=payload.seats_available,
@@ -49,18 +58,23 @@ def create_event(
 
 @router.get("", response_model=List[EventResponse])
 def list_upcoming_events(
+    city: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     now = datetime.now(timezone.utc)
     events = db.query(Event).order_by(Event.date_time.asc()).all()
-    return [ev for ev in events if _to_utc(ev.date_time) > now]
+    upcoming = [ev for ev in events if _to_utc(ev.date_time) > now]
+    if city:
+        upcoming = [ev for ev in upcoming if city.lower() in (ev.city or "").lower()]
+    return upcoming
 
 
 @router.get("/search", response_model=List[EventResponse])
 def search_events(
     name: Optional[str] = Query(default=None),
     venue: Optional[str] = Query(default=None),
+    city: Optional[str] = Query(default=None),
     category: Optional[str] = Query(default=None),
     start_date: Optional[datetime] = Query(default=None),
     end_date: Optional[datetime] = Query(default=None),
@@ -80,6 +94,8 @@ def search_events(
         if name and name.lower() not in ev.name.lower():
             continue
         if venue and venue.lower() not in ev.venue.lower():
+            continue
+        if city and city.lower() not in (ev.city or "").lower():
             continue
         if category and category.lower() != ev.category.lower():
             continue
