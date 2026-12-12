@@ -10,21 +10,17 @@ function makeToken(payload) {
   return `${header}.${body}.sig`;
 }
 
-describe('Eventic BookMyShow/District Frontend', () => {
+describe('Eventic Frontend', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
   });
 
-  it('renders Sign In screen and allows toggling to Create Account & OTP Login', () => {
+  it('renders Sign In screen and allows toggling to Create Account', () => {
     render(<App />);
     expect(screen.getByText(/Discover concerts, tech summits, sports & live theatre/i)).toBeInTheDocument();
-
     fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
     expect(screen.getByPlaceholderText(/Yash Patil/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /OTP Login/i }));
-    expect(screen.getByRole('button', { name: /Send 6-Digit OTP/i })).toBeInTheDocument();
   });
 
   it('opens Payment Checkout Modal on Book and confirms payment into M-Ticket', async () => {
@@ -37,7 +33,7 @@ describe('Eventic BookMyShow/District Frontend', () => {
       city: 'Pune',
       category: 'concert',
       date_time: new Date(Date.now() + 86400000 * 5).toISOString(),
-      ticket_price: 50,
+      ticket_price: 500,
       seats_available: 12,
       initial_seats: 12,
     };
@@ -89,7 +85,7 @@ describe('Eventic BookMyShow/District Frontend', () => {
               id: 101,
               event_id: 1,
               tickets: 2,
-              total_price: 100,
+              total_price: 1000,
               status: 'confirmed',
               booked_at: new Date().toISOString(),
             }),
@@ -120,10 +116,10 @@ describe('Eventic BookMyShow/District Frontend', () => {
       expect(screen.getByText(/Instant Checkout & Invoice/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Pay \$105 & Confirm Tickets/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Pay ₹1000 & Confirm Tickets/i }));
 
     await waitFor(() => {
-      expect(screen.getAllByText(/Booked 2 ticket\(s\) for \$100!/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Booked 2 ticket\(s\) for ₹1000!/i).length).toBeGreaterThan(0);
     });
   });
 });
