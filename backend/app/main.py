@@ -1,10 +1,40 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect, text
 from app.database import Base, engine
 from app.models import audit_log, booking, event, hold_waitlist, idempotency, otp, user, wishlist  # noqa: F401
 from app.routers import auth, bookings, events
 
 Base.metadata.create_all(bind=engine)
+
+
+def _ensure_columns():
+    """Safely add any new columns to pre-existing SQLite/Postgres tables."""
+    inspector = inspect(engine)
+    migrations = {
+        "users": {
+            "age": "INTEGER",
+            "contact_no": "VARCHAR",
+            "location": "VARCHAR DEFAULT 'Pune'",
+            "interests": "VARCHAR DEFAULT ''",
+        },
+        "events": {
+            "city": "VARCHAR DEFAULT 'Pune'",
+            "image_url": "VARCHAR",
+            "initial_seats": "INTEGER",
+        },
+    }
+    with engine.begin() as conn:
+        for table_name, cols in migrations.items():
+            if not inspector.has_table(table_name):
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table_name)}
+            for col_name, col_type in cols.items():
+                if col_name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+
+
+_ensure_columns()
 
 app = FastAPI(title="Eventic Ticket Booking API", version="2.0.0")
 
