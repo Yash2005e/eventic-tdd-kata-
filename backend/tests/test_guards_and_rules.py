@@ -7,20 +7,17 @@ from app.models.event import Event
 from app.models.hold_waitlist import SeatHold
 
 
-def _auth_headers(client: TestClient, email: str, password: str) -> dict:
+def _register_and_login(client: TestClient, name: str, email: str, password: str) -> dict:
+    client.post("/api/auth/register", json={"name": name, "email": email, "password": password})
     res = client.post("/api/auth/login", json={"email": email, "password": password})
     assert res.status_code == 200
     token = res.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
 
-def _register_and_login(client: TestClient, name: str, email: str, password: str) -> dict:
-    client.post("/api/auth/register", json={"name": name, "email": email, "password": password})
-    return _auth_headers(client, email, password)
-
-
-def test_cancel_booking_after_event_start_is_rejected(client: TestClient, db_session: Session):
-    admin_headers = _auth_headers(client, "admin@eventic.com", "AdminPass123!")
+def test_cancel_booking_after_event_start_is_rejected(
+    client: TestClient, db_session: Session, admin_headers: dict
+):
     user_headers = _register_and_login(client, "Guard User A", "guard.a@example.com", "Pass123!")
 
     future_dt = (datetime.now(timezone.utc) + timedelta(hours=3)).isoformat()
@@ -54,9 +51,9 @@ def test_cancel_booking_after_event_start_is_rejected(client: TestClient, db_ses
     assert cancel_res.status_code == 400
 
 
-def test_cancel_booking_owned_by_another_user_is_forbidden(client: TestClient):
-    admin_headers = _auth_headers(client, "admin@eventic.com", "AdminPass123!")
-    owner_headers = _register_and_login(client, "Owner User", "owner@example.com", "Pass123!")
+def test_cancel_booking_owned_by_another_user_is_forbidden(
+    client: TestClient, admin_headers: dict, user_headers: dict
+):
     other_headers = _register_and_login(client, "Other User", "other@example.com", "Pass123!")
 
     future_dt = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
@@ -77,7 +74,7 @@ def test_cancel_booking_owned_by_another_user_is_forbidden(client: TestClient):
     assert ev_res.status_code == 201
     event_id = ev_res.json()["id"]
 
-    book_res = client.post(f"/api/events/{event_id}/book", json={"tickets": 1}, headers=owner_headers)
+    book_res = client.post(f"/api/events/{event_id}/book", json={"tickets": 1}, headers=user_headers)
     assert book_res.status_code == 201
     booking_id = book_res.json()["id"]
 
@@ -85,8 +82,9 @@ def test_cancel_booking_owned_by_another_user_is_forbidden(client: TestClient):
     assert forbidden_res.status_code == 403
 
 
-def test_confirm_hold_after_event_start_is_rejected(client: TestClient, db_session: Session):
-    admin_headers = _auth_headers(client, "admin@eventic.com", "AdminPass123!")
+def test_confirm_hold_after_event_start_is_rejected(
+    client: TestClient, db_session: Session, admin_headers: dict
+):
     user_headers = _register_and_login(client, "Hold User", "hold.user@example.com", "Pass123!")
 
     future_dt = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()

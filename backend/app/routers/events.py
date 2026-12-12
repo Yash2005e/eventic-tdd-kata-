@@ -223,7 +223,10 @@ def add_seats_to_event(
     return event
 
 
-@router.delete("/{event_id}", status_code=status.HTTP_200_OK)
+from fastapi import Response, status
+
+
+@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_event(
     event_id: int,
     db: Session = Depends(get_db),
@@ -243,4 +246,4 @@ def delete_event(
     )
     db.delete(event)
     db.commit()
-    return {"deleted": True, "id": event_id}
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
