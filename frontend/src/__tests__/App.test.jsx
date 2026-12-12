@@ -116,11 +116,11 @@ describe('Eventic Frontend', () => {
       expect(screen.getByText(/Instant Checkout & Invoice/i)).toBeInTheDocument();
     });
 
-    const payBtn = await screen.findByText(/Confirm Tickets/i);
+    const payBtn = screen.getByRole('button', { name: /Confirm Tickets/i });
     fireEvent.click(payBtn);
 
     await waitFor(() => {
-      expect(screen.getAllByText(/Booked 2 ticket\(s\) for ₹1000!/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Booked 2 ticket\(s\) for ₹1,000!/i).length).toBeGreaterThan(0);
     });
   });
 });
