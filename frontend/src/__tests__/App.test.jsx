@@ -4,38 +4,42 @@ import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import App from '../App';
 
-// Helper to create a valid-looking base64 JWT payload
 function makeToken(payload) {
   const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body = btoa(JSON.stringify(payload));
   return `${header}.${body}.sig`;
 }
 
-describe('Eventic Frontend App', () => {
+describe('Eventic BookMyShow/District Frontend', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
   });
 
-  it('renders Sign In screen and allows toggling to Create Account', () => {
+  it('renders Sign In screen and allows toggling to Create Account & OTP Login', () => {
     render(<App />);
     expect(screen.getByText(/Discover concerts, tech summits, sports & live theatre/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
     expect(screen.getByPlaceholderText(/Yash Patil/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /OTP Login/i }));
+    expect(screen.getByRole('button', { name: /Send 6-Digit OTP/i })).toBeInTheDocument();
   });
 
-  it('logs in via Demo User and books tickets on an upcoming event', async () => {
+  it('opens Payment Checkout Modal on Book and confirms payment into M-Ticket', async () => {
     const fakeToken = makeToken({ sub: '2', email: 'user@eventic.com', role: 'user' });
     const sampleEvent = {
       id: 1,
       event_code: 'EVT-TEST-1',
       name: 'Indie Acoustic Night',
       venue: 'Pune Amphitheatre',
+      city: 'Pune',
       category: 'concert',
       date_time: new Date(Date.now() + 86400000 * 5).toISOString(),
       ticket_price: 50,
       seats_available: 12,
+      initial_seats: 12,
     };
 
     const fetchMock = vi.fn((url, options) => {
@@ -53,12 +57,31 @@ describe('Eventic Frontend App', () => {
         });
       }
       if (url.endsWith('/api/bookings/me')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      if (url.endsWith('/api/users/me')) {
         return Promise.resolve({
           ok: true,
-          json: () => Promise.resolve([]),
+          json: () => Promise.resolve({ name: 'Demo User', email: 'user@eventic.com', location: 'Pune' }),
         });
       }
-      if (url.endsWith('/api/events/1/book') && options?.method === 'POST') {
+      if (url.endsWith('/api/wishlist')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ event_ids: [] }) });
+      }
+      if (url.endsWith('/api/events/1/hold') && options?.method === 'POST') {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              id: 77,
+              event_id: 1,
+              tickets: 2,
+              expires_at: new Date(Date.now() + 300000).toISOString(),
+              status: 'active',
+            }),
+        });
+      }
+      if (url.endsWith('/api/holds/77/confirm') && options?.method === 'POST') {
         return Promise.resolve({
           ok: true,
           json: () =>
@@ -83,16 +106,24 @@ describe('Eventic Frontend App', () => {
     fireEvent.click(signInButtons[signInButtons.length - 1]);
 
     await waitFor(() => {
-      expect(screen.getByText(/Indie Acoustic Night/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Indie Acoustic Night/i).length).toBeGreaterThan(0);
     });
 
     const spinbuttons = screen.getAllByRole('spinbutton');
     const qtyInput = spinbuttons[spinbuttons.length - 1];
     fireEvent.change(qtyInput, { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Book$/i }));
+
+    const bookButtons = screen.getAllByRole('button', { name: /^Book$/i });
+    fireEvent.click(bookButtons[0]);
 
     await waitFor(() => {
-      expect(screen.getByText(/Booked 2 ticket\(s\) for \$100!/i)).toBeInTheDocument();
+      expect(screen.getByText(/Instant Checkout & Invoice/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Pay \$105 & Confirm Tickets/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/Booked 2 ticket\(s\) for \$100!/i).length).toBeGreaterThan(0);
     });
   });
 });
