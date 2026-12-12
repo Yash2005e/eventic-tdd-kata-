@@ -89,13 +89,13 @@ def book_event_tickets(
             existing_idem = (
                 db.query(IdempotencyRecord)
                 .filter(
-                    IdempotencyRecord.key == idempotency_key,
+                    IdempotencyRecord.idempotency_key == idempotency_key,
                     IdempotencyRecord.user_id == current_user.id,
                 )
                 .first()
             )
             if existing_idem:
-                if existing_idem.request_hash != request_hash:
+                if existing_idem.payload_hash != request_hash:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
                         detail="Idempotency-Key reused with a different booking payload",
@@ -130,7 +130,7 @@ def book_event_tickets(
         )
         if updated.rowcount == 0:
             raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
+                status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Insufficient seats available",
             )
 
@@ -149,9 +149,9 @@ def book_event_tickets(
         if idempotency_key:
             db.add(
                 IdempotencyRecord(
-                    key=idempotency_key,
+                    idempotency_key=idempotency_key,
                     user_id=current_user.id,
-                    request_hash=request_hash,
+                    payload_hash=request_hash,
                     booking_id=booking.id,
                 )
             )
