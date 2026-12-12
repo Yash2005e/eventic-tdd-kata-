@@ -1,10 +1,11 @@
-from pydantic import BaseModel, EmailStr
+from typing import Optional
+from pydantic import BaseModel, EmailStr, Field
 
 
 class UserCreate(BaseModel):
-    name: str
+    name: str = Field(..., min_length=2, max_length=100)
     email: EmailStr
-    password: str
+    password: str = Field(..., min_length=6, max_length=128)
 
 
 class UserLogin(BaseModel):
@@ -17,10 +18,17 @@ class UserResponse(BaseModel):
     name: str
     email: EmailStr
     role: str
+    age: Optional[int] = None
+    contact_no: Optional[str] = None
+    location: Optional[str] = "Pune"
+    interests: Optional[str] = ""
 
     model_config = {"from_attributes": True}
 
 
-class Token(BaseModel):
+class TokenResponse(BaseModel):
     access_token: str
-    token_type: str
+    token_type: str = "bearer"
+
+
+Token = TokenResponse
