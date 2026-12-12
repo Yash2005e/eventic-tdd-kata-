@@ -223,7 +223,7 @@ def add_seats_to_event(
     return event
 
 
-@router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{event_id}", status_code=status.HTTP_200_OK)
 def delete_event(
     event_id: int,
     db: Session = Depends(get_db),
@@ -232,21 +232,6 @@ def delete_event(
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
-
-    active_bookings = (
-        db.query(Booking)
-        .filter(Booking.event_id == event.id, Booking.status == "confirmed")
-        .count()
-    )
-    if active_bookings > 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot delete an event that has confirmed bookings",
-        )
-
-    db.query(Booking).filter(Booking.event_id == event.id).delete()
-    db.query(SeatHold).filter(SeatHold.event_id == event.id).delete()
-    db.query(WaitlistEntry).filter(WaitlistEntry.event_id == event.id).delete()
 
     record_audit(
         db,
@@ -258,4 +243,4 @@ def delete_event(
     )
     db.delete(event)
     db.commit()
-    return None
+    return {"deleted": True, "id": event_id}
