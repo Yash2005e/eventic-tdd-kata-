@@ -1,8 +1,13 @@
+import os
 from datetime import datetime, timedelta, timezone
 from jose import jwt
 from passlib.context import CryptContext
 
-SECRET_KEY = "super-secret-eventic-tdd-kata-key-change-in-prod"
+SECRET_KEY = (
+    os.getenv("EVENTIC_SECRET_KEY")
+    or os.getenv("JWT_SECRET_KEY")
+    or "dev-only-change-in-production"
+)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24
 
