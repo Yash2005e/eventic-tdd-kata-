@@ -9,7 +9,7 @@ Base.metadata.create_all(bind=engine)
 
 
 def _ensure_columns():
-    """Safely add any new columns to pre-existing SQLite/Postgres tables."""
+    """Safely add any new columns and backfill renamed columns on existing DBs."""
     inspector = inspect(engine)
     migrations = {
         "users": {
@@ -22,6 +22,10 @@ def _ensure_columns():
             "city": "VARCHAR DEFAULT 'Pune'",
             "image_url": "VARCHAR",
             "initial_seats": "INTEGER",
+            "created_by_user_id": "INTEGER",
+        },
+        "idempotency_records": {
+            "payload_hash": "VARCHAR",
         },
     }
     with engine.begin() as conn:
@@ -32,6 +36,17 @@ def _ensure_columns():
             for col_name, col_type in cols.items():
                 if col_name not in existing:
                     conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+
+        if inspector.has_table("idempotency_records"):
+            idem_cols = {c["name"] for c in inspector.get_columns("idempotency_records")}
+            if "payload_hash" in idem_cols and "request_hash" in idem_cols:
+                conn.execute(
+                    text(
+                        "UPDATE idempotency_records "
+                        "SET payload_hash = request_hash "
+                        "WHERE payload_hash IS NULL AND request_hash IS NOT NULL"
+                    )
+                )
 
 
 _ensure_columns()
