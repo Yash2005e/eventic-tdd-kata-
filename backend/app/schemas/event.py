@@ -26,7 +26,7 @@ class EventUpdate(BaseModel):
     event_code: Optional[str] = Field(default=None, min_length=1, max_length=64)
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     venue: Optional[str] = Field(default=None, min_length=1, max_length=200)
-    city: Optional[str] = Field(default=None, max_length=100)
+    city: Optional[str] = Field(default=None, min_length=1, max_length=100)
     category: Optional[str] = Field(default=None, min_length=1, max_length=100)
     date_time: Optional[datetime] = None
     ticket_price: Optional[float] = Field(default=None, gt=0)
@@ -66,4 +66,12 @@ class EventResponse(BaseModel):
 
 
 class AddSeatsRequest(BaseModel):
-    additional_seats: int = Field(..., gt=0)
+    seats: Optional[int] = Field(default=None, gt=0)
+    additional_seats: Optional[int] = Field(default=None, gt=0)
+
+    @property
+    def resolved_seats(self) -> int:
+        val = self.seats if self.seats is not None else self.additional_seats
+        if val is None or val <= 0:
+            raise ValueError("seats must be a positive integer")
+        return val

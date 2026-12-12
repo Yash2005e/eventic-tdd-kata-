@@ -202,7 +202,8 @@ def add_seats_to_event(
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    event.seats_available += payload.additional_seats
+    added = payload.resolved_seats
+    event.seats_available += added
     if event.initial_seats is None or event.seats_available > event.initial_seats:
         event.initial_seats = event.seats_available
 
@@ -215,7 +216,7 @@ def add_seats_to_event(
         action="SEATS_ADDED",
         target_type="event",
         target_id=event.id,
-        details=f"Added {payload.additional_seats} seats to {event.event_code}",
+        details=f"Added {added} seats to {event.event_code}",
     )
     db.commit()
     db.refresh(event)
