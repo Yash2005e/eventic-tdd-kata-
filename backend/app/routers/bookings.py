@@ -1,11 +1,9 @@
 import hashlib
+import json
 from datetime import datetime, timezone
-from threading import Lock
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import update
+from typing import List, Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
-
 from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.booking import Booking
@@ -13,16 +11,16 @@ from app.models.event import Event
 from app.models.hold_waitlist import SeatHold, WaitlistEntry
 from app.models.idempotency import IdempotencyRecord
 from app.models.user import User
-from app.models.wishlist import WishlistItem
+from app.routers.auth import get_current_user, require_admin
 from app.schemas.booking import (
     AuditLogResponse,
     BookingCreate,
+    BookingResponse,
     SeatHoldCreate,
     SeatHoldResponse,
     WaitlistCreate,
     WaitlistResponse,
 )
-from app.services.auth_deps import get_current_user, require_admin
 from app.services.booking_service import (
     confirm_seat_hold,
     create_seat_hold,
@@ -32,394 +30,286 @@ from app.services.booking_service import (
     to_utc,
 )
 
-router = APIRouter(tags=["Bookings, Holds, Waitlist & Insights"])
-_booking_lock = Lock()
+router = APIRouter(prefix="/api", tags=["bookings"])
 
 
-def _serialize_booking(booking: Booking, db: Session) -> dict:
-    """Serialize a booking record along with its associated event summary."""
-    ev = db.query(Event).filter(Event.id == booking.event_id).first()
-    return {
-        "id": booking.id,
-        "user_id": booking.user_id,
-        "event_id": booking.event_id,
-        "tickets": booking.tickets,
-        "total_price": booking.total_price,
-        "status": booking.status,
-        "booked_at": booking.booked_at,
-        "event": (
-            {
-                "id": ev.id,
-                "event_code": ev.event_code,
-                "name": ev.name,
-                "venue": ev.venue,
-                "city": ev.city,
-                "category": ev.category,
-                "date_time": ev.date_time,
-                "ticket_price": ev.ticket_price,
-            }
-            if ev
-            else None
-        ),
-    }
+def _compute_payload_hash(user_id: int, event_id: int, tickets: int) -> str:
+    canonical = json.dumps({"user_id": user_id, "event_id": event_id, "tickets": tickets}, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-@router.post("/api/events/{event_id}/book", status_code=status.HTTP_201_CREATED)
+@router.post("/events/{event_id}/book", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
 def book_event_tickets(
     event_id: int,
     payload: BookingCreate,
-    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
+    if current_user.role == "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admins cannot book tickets",
+        )
+
+    release_expired_holds(db, event_id=event_id)
+
+    payload_hash = _compute_payload_hash(current_user.id, event_id, payload.tickets)
+    if idempotency_key:
+        existing_idem = (
+            db.query(IdempotencyRecord)
+            .filter(
+                IdempotencyRecord.user_id == current_user.id,
+                IdempotencyRecord.idempotency_key == idempotency_key,
+            )
+            .first()
+        )
+        if existing_idem:
+            if existing_idem.payload_hash != payload_hash:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency-Key reused with a different booking payload",
+                )
+            existing_booking = db.query(Booking).filter(Booking.id == existing_idem.booking_id).first()
+            if existing_booking:
+                return existing_booking
+
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+
+    if to_utc(event.date_time) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot book tickets for a past event")
+
+    if payload.tickets <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ticket count must be positive")
+
+    if event.seats_available < payload.tickets:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not enough seats available")
+
+    total_price = round(float(event.ticket_price) * int(payload.tickets), 2)
+    event.seats_available -= payload.tickets
+
+    booking = Booking(
+        user_id=current_user.id,
+        event_id=event.id,
+        tickets=payload.tickets,
+        unit_price=float(event.ticket_price),
+        total_price=total_price,
+        status="confirmed",
+    )
+    db.add(booking)
+    db.flush()
+
+    if idempotency_key:
+        db.add(
+            IdempotencyRecord(
+                idempotency_key=idempotency_key,
+                user_id=current_user.id,
+                payload_hash=payload_hash,
+                booking_id=booking.id,
+            )
+        )
+
+    record_audit(
+        db,
+        actor=current_user,
+        action="BOOKING_CREATED",
+        target_type="booking",
+        target_id=booking.id,
+        details=f"Booked {booking.tickets} tickets for event {event.event_code} (total {booking.total_price})",
+    )
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+@router.get("/bookings/me", response_model=List[BookingResponse])
+def get_my_bookings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Book tickets atomically with idempotency support and exact ticket_price * tickets pricing."""
-    if payload.tickets < 1:
+    return (
+        db.query(Booking)
+        .filter(Booking.user_id == current_user.id)
+        .order_by(Booking.id.desc())
+        .all()
+    )
+
+
+@router.post("/bookings/{booking_id}/cancel", response_model=BookingResponse)
+def cancel_booking(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    booking = db.query(Booking).filter(Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+
+    if booking.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to cancel this booking")
+
+    if booking.status == "cancelled":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Booking is already cancelled")
+
+    event = db.query(Event).filter(Event.id == booking.event_id).first()
+    if event and to_utc(event.date_time) <= datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Ticket count must be at least 1",
+            detail="Cannot cancel a booking after the event has started",
         )
 
-    idempotency_key = request.headers.get("Idempotency-Key")
-    request_hash = hashlib.sha256(
-        f"{current_user.id}:{event_id}:{payload.tickets}".encode("utf-8")
-    ).hexdigest()
+    booking.status = "cancelled"
+    if event:
+        event.seats_available += booking.tickets
+        promote_waitlist(db, event)
 
-    with _booking_lock:
-        if idempotency_key:
-            existing_idem = (
-                db.query(IdempotencyRecord)
-                .filter(
-                    IdempotencyRecord.idempotency_key == idempotency_key,
-                    IdempotencyRecord.user_id == current_user.id,
-                )
-                .first()
-            )
-            if existing_idem:
-                if existing_idem.payload_hash != request_hash:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Idempotency-Key reused with a different booking payload",
-                    )
-                cached_booking = (
-                    db.query(Booking)
-                    .filter(Booking.id == existing_idem.booking_id)
-                    .first()
-                )
-                if cached_booking:
-                    return _serialize_booking(cached_booking, db)
-
-        event = db.query(Event).filter(Event.id == event_id).first()
-        if not event:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Event not found",
-            )
-
-        if to_utc(event.date_time) <= datetime.now(timezone.utc):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot book tickets for past events",
-            )
-
-        release_expired_holds(db, event_id=event.id)
-
-        updated = db.execute(
-            update(Event)
-            .where(Event.id == event.id, Event.seats_available >= payload.tickets)
-            .values(seats_available=Event.seats_available - payload.tickets)
-        )
-        if updated.rowcount == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Insufficient seats available",
-            )
-
-        total_price = round(float(event.ticket_price) * int(payload.tickets), 2)
-        booking = Booking(
-            user_id=current_user.id,
-            event_id=event.id,
-            tickets=payload.tickets,
-            total_price=total_price,
-            status="confirmed",
-            booked_at=datetime.now(timezone.utc),
-        )
-        db.add(booking)
-        db.flush()
-
-        if idempotency_key:
-            db.add(
-                IdempotencyRecord(
-                    idempotency_key=idempotency_key,
-                    user_id=current_user.id,
-                    payload_hash=request_hash,
-                    booking_id=booking.id,
-                )
-            )
-
-        record_audit(
-            db,
-            action="BOOKING_CONFIRMED",
-            details=f"Confirmed booking #{booking.id} for {payload.tickets} ticket(s) (₹{total_price})",
-            actor_user_id=current_user.id,
-            event_id=event.id,
-        )
-
-        db.commit()
-        db.refresh(booking)
-        return _serialize_booking(booking, db)
+    record_audit(
+        db,
+        actor=current_user,
+        action="BOOKING_CANCELLED",
+        target_type="booking",
+        target_id=booking.id,
+        details=f"Cancelled booking #{booking.id} and restored {booking.tickets} seats",
+    )
+    db.commit()
+    db.refresh(booking)
+    return booking
 
 
-@router.post("/api/events/{event_id}/hold", response_model=SeatHoldResponse, status_code=status.HTTP_201_CREATED)
-def hold_event_seats(
+@router.post("/events/{event_id}/hold", response_model=SeatHoldResponse, status_code=status.HTTP_201_CREATED)
+def hold_seats(
     event_id: int,
     payload: SeatHoldCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Temporarily hold seats for a checkout window."""
-    with _booking_lock:
-        hold = create_seat_hold(
-            db=db,
-            event_id=event_id,
-            user_id=current_user.id,
-            tickets=payload.tickets,
-            ttl_minutes=payload.ttl_minutes,
-        )
-        db.commit()
-        db.refresh(hold)
-        return hold
+    if current_user.role == "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admins cannot hold seats")
+
+    release_expired_holds(db, event_id=event_id)
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+
+    if to_utc(event.date_time) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot hold seats for a past event")
+
+    if payload.tickets <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ticket count must be positive")
+
+    if event.seats_available < payload.tickets:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not enough seats available for hold")
+
+    hold = create_seat_hold(db, user=current_user, event=event, tickets=payload.tickets)
+    db.commit()
+    db.refresh(hold)
+    return hold
 
 
-@router.post("/api/holds/{hold_id}/confirm", status_code=status.HTTP_201_CREATED)
+@router.post("/holds/{hold_id}/confirm", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
 def confirm_hold(
     hold_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Confirm a seat hold into a confirmed booking."""
-    with _booking_lock:
-        booking = confirm_seat_hold(db=db, hold_id=hold_id, user_id=current_user.id)
+    hold = db.query(SeatHold).filter(SeatHold.id == hold_id).first()
+    if not hold:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hold not found")
+    if hold.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your seat hold")
+
+    event = db.query(Event).filter(Event.id == hold.event_id).first()
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+
+    if to_utc(event.date_time) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot confirm hold after event has started")
+
+    if hold.status != "active":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Hold is already {hold.status}")
+
+    if to_utc(hold.expires_at) <= datetime.now(timezone.utc):
+        hold.status = "expired"
+        event.seats_available += hold.tickets
+        promote_waitlist(db, event)
         db.commit()
-        db.refresh(booking)
-        return _serialize_booking(booking, db)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Seat hold has expired")
+
+    booking = confirm_seat_hold(db, hold=hold, event=event, user=current_user)
+    db.commit()
+    db.refresh(booking)
+    return booking
 
 
-@router.post("/api/holds/{hold_id}/release", response_model=SeatHoldResponse)
-def release_seat_hold(
+@router.post("/holds/{hold_id}/release", response_model=SeatHoldResponse)
+def release_hold(
     hold_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Release an active seat hold when a user cancels payment and refill seats."""
-    with _booking_lock:
-        hold = db.query(SeatHold).filter(SeatHold.id == hold_id).first()
-        if not hold:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seat hold not found")
-        if hold.user_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your seat hold")
+    hold = db.query(SeatHold).filter(SeatHold.id == hold_id).first()
+    if not hold:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hold not found")
+    if hold.user_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to release this hold")
 
-        if hold.status == "active":
-            hold.status = "released"
-            db.execute(
-                update(Event)
-                .where(Event.id == hold.event_id)
-                .values(seats_available=Event.seats_available + hold.tickets)
-            )
-            record_audit(
-                db,
-                action="HOLD_RELEASED",
-                details=f"Released hold #{hold.id} and refilled {hold.tickets} seat(s)",
-                actor_user_id=current_user.id,
-                event_id=hold.event_id,
-            )
-            db.flush()
-            event = db.query(Event).filter(Event.id == hold.event_id).first()
-            if event:
+    if hold.status == "active":
+        hold.status = "released"
+        event = db.query(Event).filter(Event.id == hold.event_id).first()
+        if event:
+            event.seats_available += hold.tickets
+            if to_utc(event.date_time) > datetime.now(timezone.utc):
                 promote_waitlist(db, event)
-            db.commit()
-            db.refresh(hold)
+        record_audit(
+            db,
+            actor=current_user,
+            action="HOLD_RELEASED",
+            target_type="hold",
+            target_id=hold.id,
+            details=f"Released hold #{hold.id} ({hold.tickets} seats)",
+        )
+        db.commit()
+        db.refresh(hold)
+    return hold
 
-        return hold
 
-
-@router.post("/api/events/{event_id}/waitlist", response_model=WaitlistResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/events/{event_id}/waitlist", response_model=WaitlistResponse, status_code=status.HTTP_201_CREATED)
 def join_waitlist(
     event_id: int,
     payload: WaitlistCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Join the FIFO waitlist for an upcoming event."""
-    if payload.tickets < 1:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ticket count must be at least 1")
+    if current_user.role == "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admins cannot join waitlist")
 
-    with _booking_lock:
-        event = db.query(Event).filter(Event.id == event_id).first()
-        if not event:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
-        if to_utc(event.date_time) <= datetime.now(timezone.utc):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot join waitlist for past events",
-            )
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-        entry = WaitlistEntry(
-            user_id=current_user.id,
-            event_id=event.id,
-            tickets=payload.tickets,
-            status="waiting",
-            created_at=datetime.now(timezone.utc),
-        )
-        db.add(entry)
-        db.commit()
-        db.refresh(entry)
-        return entry
+    if to_utc(event.date_time) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot join waitlist for a past event")
 
+    if payload.tickets <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ticket count must be positive")
 
-@router.post("/api/bookings/{booking_id}/cancel")
-def cancel_booking(
-    booking_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Cancel a booking, restore seats, and promote FIFO waitlist entries."""
-    with _booking_lock:
-        booking = db.query(Booking).filter(Booking.id == booking_id).first()
-        if not booking:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
-        if booking.user_id != current_user.id and current_user.role != "admin":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
-        if booking.status == "cancelled":
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Booking is already cancelled")
-
-        booking.status = "cancelled"
-        db.execute(
-            update(Event)
-            .where(Event.id == booking.event_id)
-            .values(seats_available=Event.seats_available + booking.tickets)
-        )
-        record_audit(
-            db,
-            action="BOOKING_CANCELLED",
-            details=f"Cancelled booking #{booking.id} and restored {booking.tickets} seat(s)",
-            actor_user_id=current_user.id,
-            event_id=booking.event_id,
-        )
-        db.flush()
-
-        event = db.query(Event).filter(Event.id == booking.event_id).first()
-        if event:
-            promote_waitlist(db, event)
-
-        db.commit()
-        db.refresh(booking)
-        return _serialize_booking(booking, db)
-
-
-@router.get("/api/bookings/me")
-def my_bookings(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Return bookings belonging to the authenticated user."""
-    rows = (
-        db.query(Booking)
-        .filter(Booking.user_id == current_user.id)
-        .order_by(Booking.id.desc())
-        .all()
+    entry = WaitlistEntry(
+        user_id=current_user.id,
+        event_id=event.id,
+        tickets=payload.tickets,
+        status="waiting",
     )
-    return [_serialize_booking(b, db) for b in rows]
-
-
-@router.get("/api/admin/audit-logs", response_model=List[AuditLogResponse])
-def get_audit_logs(
-    db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
-):
-    """Return immutable audit log entries for admins."""
-    return db.query(AuditLog).order_by(AuditLog.id.desc()).all()
-
-
-@router.get("/api/wishlist")
-def get_my_wishlist(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Return wishlisted event IDs for the authenticated user."""
-    items = db.query(WishlistItem).filter(WishlistItem.user_id == current_user.id).all()
-    return {"event_ids": [i.event_id for i in items]}
-
-
-@router.post("/api/wishlist/{event_id}")
-def toggle_wishlist_item(
-    event_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Add or remove an event from the authenticated user's wishlist."""
-    existing = (
-        db.query(WishlistItem)
-        .filter(WishlistItem.user_id == current_user.id, WishlistItem.event_id == event_id)
-        .first()
-    )
-    if existing:
-        db.delete(existing)
-    else:
-        db.add(WishlistItem(user_id=current_user.id, event_id=event_id))
+    db.add(entry)
     db.commit()
-    items = db.query(WishlistItem).filter(WishlistItem.user_id == current_user.id).all()
-    return {"event_ids": [i.event_id for i in items]}
+    db.refresh(entry)
+    return entry
 
 
-@router.get("/api/admin/analytics")
-def get_admin_analytics(
+@router.get("/admin/audit-logs", response_model=List[AuditLogResponse])
+def list_audit_logs(
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
 ):
-    """Return aggregate revenue, ticket sales, holds, waitlist, and category breakdown."""
-    events = db.query(Event).all()
-    confirmed = db.query(Booking).filter(Booking.status == "confirmed").all()
-    cancelled_count = db.query(Booking).filter(Booking.status == "cancelled").count()
-    active_holds_count = db.query(SeatHold).filter(SeatHold.status == "active").count()
-    waiting_count = db.query(WaitlistEntry).filter(WaitlistEntry.status == "waiting").count()
-
-    total_revenue = round(sum(b.total_price for b in confirmed), 2)
-    total_tickets_sold = sum(b.tickets for b in confirmed)
-
-    event_map = {e.id: e for e in events}
-    cat_stats = {}
-    event_rev = {}
-
-    for b in confirmed:
-        ev = event_map.get(b.event_id)
-        cat = ev.category if ev else "other"
-        cat_stats.setdefault(cat, {"category": cat, "revenue": 0.0, "tickets": 0})
-        cat_stats[cat]["revenue"] = round(cat_stats[cat]["revenue"] + b.total_price, 2)
-        cat_stats[cat]["tickets"] += b.tickets
-
-        if ev:
-            event_rev.setdefault(
-                ev.id,
-                {
-                    "event_id": ev.id,
-                    "name": ev.name,
-                    "city": ev.city,
-                    "revenue": 0.0,
-                    "tickets_sold": 0,
-                    "seats_left": ev.seats_available,
-                },
-            )
-            event_rev[ev.id]["revenue"] = round(event_rev[ev.id]["revenue"] + b.total_price, 2)
-            event_rev[ev.id]["tickets_sold"] += b.tickets
-
-    return {
-        "total_revenue": total_revenue,
-        "total_tickets_sold": total_tickets_sold,
-        "total_events": len(events),
-        "confirmed_bookings": len(confirmed),
-        "cancelled_bookings": cancelled_count,
-        "active_holds": active_holds_count,
-        "waitlist_waiting": waiting_count,
-        "by_category": list(cat_stats.values()),
-        "top_events": sorted(event_rev.values(), key=lambda x: x["revenue"], reverse=True),
-    }
+    return db.query(AuditLog).order_by(AuditLog.id.desc()).all()

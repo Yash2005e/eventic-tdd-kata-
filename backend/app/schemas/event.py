@@ -1,42 +1,69 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class EventCreate(BaseModel):
-    event_code: str = Field(..., min_length=2, max_length=50)
-    name: str = Field(..., min_length=2, max_length=150)
-    venue: str = Field(..., min_length=2, max_length=150)
-    city: Optional[str] = Field(default="Pune", max_length=80)
-    category: str = Field(..., min_length=2, max_length=60)
-    image_url: Optional[str] = None
+    event_code: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=200)
+    venue: str = Field(..., min_length=1, max_length=200)
+    city: Optional[str] = Field(default="Pune", max_length=100)
+    category: str = Field(..., min_length=1, max_length=100)
     date_time: datetime
-    ticket_price: float = Field(..., ge=0)
+    ticket_price: float = Field(..., gt=0)
     seats_available: int = Field(..., ge=0)
+    image_url: Optional[str] = Field(default=None)
+
+    @field_validator("event_code", "name", "venue", "category")
+    @classmethod
+    def non_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Field must not be blank")
+        return v.strip()
 
 
 class EventUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=2, max_length=150)
-    venue: Optional[str] = Field(default=None, min_length=2, max_length=150)
-    city: Optional[str] = Field(default=None, max_length=80)
-    category: Optional[str] = Field(default=None, min_length=2, max_length=60)
-    image_url: Optional[str] = None
+    event_code: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    venue: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    city: Optional[str] = Field(default=None, max_length=100)
+    category: Optional[str] = Field(default=None, min_length=1, max_length=100)
     date_time: Optional[datetime] = None
-    ticket_price: Optional[float] = Field(default=None, ge=0)
+    ticket_price: Optional[float] = Field(default=None, gt=0)
     seats_available: Optional[int] = Field(default=None, ge=0)
+    image_url: Optional[str] = None
+
+    @field_validator("event_code", "name", "venue", "category")
+    @classmethod
+    def non_blank_if_provided(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and not v.strip():
+            raise ValueError("Field must not be null or blank")
+        return v.strip() if v is not None else None
 
 
 class EventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     event_code: str
     name: str
     venue: str
-    city: str
+    city: Optional[str] = "Pune"
     category: str
-    image_url: Optional[str] = None
     date_time: datetime
     ticket_price: float
     seats_available: int
     initial_seats: Optional[int] = None
+    image_url: Optional[str] = None
+    created_by_user_id: Optional[int] = None
 
-    model_config = {"from_attributes": True}
+    @field_validator("date_time", mode="after")
+    @classmethod
+    def ensure_utc(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            return v.replace(tzinfo=timezone.utc)
+        return v.astimezone(timezone.utc)
+
+
+class AddSeatsRequest(BaseModel):
+    additional_seats: int = Field(..., gt=0)

@@ -1,227 +1,133 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   MapPin,
   Ticket,
   Search,
-  PlusCircle,
+  Plus,
   Trash2,
-  LogOut,
-  ShieldCheck,
-  Sparkles,
-  XCircle,
+  X,
   CheckCircle2,
+  AlertCircle,
+  Clock,
+  Sparkles,
+  LogOut,
   Users,
-  Flame,
-  ScrollText,
-  BellPlus,
-  Bell,
-  User,
   Heart,
+  Bell,
+  User as UserIcon,
+  History,
   Settings,
   HelpCircle,
-  BarChart3,
-  ArrowUpRight,
-  Sun,
-  Moon,
-  Navigation,
-  Smartphone,
-  ChevronDown,
-  X,
   Menu,
-  Image as ImageIcon,
+  Compass,
+  ShieldCheck,
+  BarChart3,
+  CreditCard,
+  Lock,
+  Navigation,
   Upload,
   Link2,
+  Edit3,
 } from 'lucide-react';
 
-// Use VITE_API_URL in production (e.g. Vercel) and default to local FastAPI during development
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
-// Curated fallback event posters keyed by category
+const FEATURED_CITIES = ['Pune', 'Mumbai', 'Bengaluru', 'Delhi NCR', 'Hyderabad', 'Chennai'];
+
 const DEFAULT_POSTERS = {
   concert:
-    'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=900&q=80',
+    'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80',
   conference:
-    'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=900&q=80',
+    'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1200&q=80',
   sports:
-    'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?auto=format&fit=crop&w=900&q=80',
+    'https://images.unsplash.com/photo-1546519638-68e109498ffc?auto=format&fit=crop&w=1200&q=80',
   theatre:
-    'https://images.unsplash.com/photo-1503095396549-807759245b35?auto=format&fit=crop&w=900&q=80',
+    'https://images.unsplash.com/photo-1507676184212-d03ab07a01bf?auto=format&fit=crop&w=1200&q=80',
+  workshop:
+    'https://images.unsplash.com/photo-1515187029135-18ee286d815b?auto=format&fit=crop&w=1200&q=80',
 };
 
-const CITIES = ['All Cities', 'Pune', 'Mumbai', 'Bengaluru', 'Delhi NCR', 'Hyderabad'];
+function getEventPoster(ev) {
+  if (ev?.image_url && ev.image_url.trim()) return ev.image_url.trim();
+  const cat = (ev?.category || '').toLowerCase();
+  if (cat.includes('concert') || cat.includes('music')) return DEFAULT_POSTERS.concert;
+  if (cat.includes('sport') || cat.includes('cricket') || cat.includes('football')) return DEFAULT_POSTERS.sports;
+  if (cat.includes('theatr') || cat.includes('comedy') || cat.includes('drama')) return DEFAULT_POSTERS.theatre;
+  if (cat.includes('workshop') || cat.includes('design')) return DEFAULT_POSTERS.workshop;
+  return DEFAULT_POSTERS.conference;
+}
 
-const FAQS = [
-  {
-    q: 'How does the Payment Checkout & Seat Refill Guardrail work?',
-    a: 'When you click Book, Eventic temporarily locks your chosen seats for 5 minutes while you review your invoice. If you cancel or close the checkout popup without paying, your seats are immediately released back into live inventory.',
-  },
-  {
-    q: 'What happens when an event is Sold Out?',
-    a: 'You can join the FIFO Waitlist with one click. Whenever another attendee cancels a booking or releases a hold, the earliest user on the waitlist is automatically promoted and confirmed.',
-  },
-  {
-    q: 'How is Dynamic Surge Pricing calculated?',
-    a: 'When remaining capacity drops below 25%, a +15% High Demand tier applies; below 10%, a +30% Peak tier applies. Once your ticket is confirmed, your paid price is permanently locked on your pass.',
-  },
-  {
-    q: 'How are event ticket prices structured?',
-    a: 'All Eventic events are priced in Indian Rupees (₹) within the ₹500 to ₹3,000 range, with transparent surge tiers during high demand.',
-  },
-];
+function formatINR(amount) {
+  const num = Number(amount || 0);
+  const formatted = Number.isInteger(num) ? num.toLocaleString('en-IN') : num.toFixed(2);
+  return `₹${formatted}`;
+}
 
-// Decode JWT payload safely for UI role & identity display
 function parseJwt(token) {
   try {
-    return JSON.parse(atob(token.split('.')[1]));
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(base64));
   } catch {
     return null;
   }
 }
 
-// Derive a unique storage key per authenticated account so notifications never leak across users
-function getUserStorageKey(parsedUser) {
-  if (!parsedUser) return 'guest';
-  return String(parsedUser.sub || parsedUser.email || 'default_user').toLowerCase();
-}
-
-function loadUserNotifications(userKey) {
-  try {
-    const raw = localStorage.getItem(`eventic_notifications_${userKey}`);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // Fallback to initial item when storage is unavailable
-  }
-  return [
-    {
-      id: `welcome-${userKey}`,
-      title: 'Welcome to Eventic Live!',
-      body: 'Your private account feed is ready.',
-      time: 'Just now',
-      unread: true,
-    },
-  ];
-}
-
-function saveUserNotifications(userKey, items) {
-  try {
-    localStorage.setItem(`eventic_notifications_${userKey}`, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-// Compute transparent scarcity surge pricing on the frontend matching domain tiers
-function computeDynamicPricing(basePrice, seatsAvailable, initialSeats) {
-  const numericBase = Number(basePrice) || 0;
-  const baseline = initialSeats && initialSeats > 0 ? initialSeats : Math.max(seatsAvailable, 1);
-  const ratio = seatsAvailable / baseline;
-
-  if (seatsAvailable > 0 && ratio < 0.1) {
-    return {
-      unitPrice: Number((numericBase * 1.3).toFixed(2)),
-      multiplier: 1.3,
-      tier: 'peak',
-      label: '+30% Peak Demand',
-    };
-  }
-  if (seatsAvailable > 0 && ratio < 0.25) {
-    return {
-      unitPrice: Number((numericBase * 1.15).toFixed(2)),
-      multiplier: 1.15,
-      tier: 'high',
-      label: '+15% High Demand',
-    };
-  }
-  return {
-    unitPrice: Number(numericBase.toFixed(2)),
-    multiplier: 1.0,
-    tier: 'standard',
-    label: 'Standard Price',
-  };
-}
-
-function formatCountdown(expiresAtIso, nowMs) {
-  const diffSec = Math.max(0, Math.floor((new Date(expiresAtIso).getTime() - nowMs) / 1000));
-  const mins = String(Math.floor(diffSec / 60)).padStart(2, '0');
-  const secs = String(diffSec % 60).padStart(2, '0');
-  return `${mins}:${secs}`;
+function getUserNotificationKey(profile, claims) {
+  const email = profile?.email || claims?.email;
+  const sub = claims?.sub;
+  if (email) return `eventic_notifications_email_${email.toLowerCase()}`;
+  if (sub) return `eventic_notifications_sub_${sub}`;
+  return null;
 }
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('eventic_token') || '');
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('eventic_token');
-    return saved ? parseJwt(saved) : null;
-  });
-
-  // Theme state
-  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('eventic_theme') === 'dark');
-
-  // Auth form state (password login & registration)
   const [authMode, setAuthMode] = useState('login');
-  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' });
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [age, setAge] = useState('');
+  const [contactNo, setContactNo] = useState('');
+  const [location, setLocation] = useState('Pune');
+  const [interests, setInterests] = useState('Concerts, Tech, Sports');
 
-  // Navigation & location state
-  const [activeTab, setActiveTab] = useState(() => {
-    const saved = localStorage.getItem('eventic_token');
-    const parsed = saved ? parseJwt(saved) : null;
-    return parsed?.role === 'admin' ? 'admin' : 'events';
-  });
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [selectedCity, setSelectedCity] = useState(() => localStorage.getItem('eventic_city') || 'Pune');
-  const [detectingLocation, setDetectingLocation] = useState(false);
-  const [cityPickerOpen, setCityPickerOpen] = useState(false);
-
-  // Domain data state
+  const [activeTab, setActiveTab] = useState('events');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [events, setEvents] = useState([]);
   const [bookings, setBookings] = useState([]);
+  const [profile, setProfile] = useState(null);
   const [wishlistIds, setWishlistIds] = useState([]);
-  const [profile, setProfile] = useState({
-    name: '',
-    email: '',
-    age: '',
-    contact_no: '',
-    location: 'Pune',
-    interests: '',
-  });
-
-  // Strictly per-user private notifications keyed by authenticated account
-  const activeUserKey = getUserStorageKey(user);
-  const [notifications, setNotifications] = useState(() => loadUserNotifications(activeUserKey));
-
-  // Admin state
   const [auditLogs, setAuditLogs] = useState([]);
   const [adminUsers, setAdminUsers] = useState([]);
-  const [analytics, setAnalytics] = useState(null);
+  const [analyticsData, setAnalyticsData] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [notificationsKey, setNotificationsKey] = useState(null);
 
-  // UI & feedback state
+  const [selectedCity, setSelectedCity] = useState('Pune');
+  const [detectingLoc, setDetectingLoc] = useState(false);
+
+  const [keyword, setKeyword] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [venueFilter, setVenueFilter] = useState('');
+  const [startDateFilter, setStartDateFilter] = useState('');
+  const [endDateFilter, setEndDateFilter] = useState('');
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const [sortBy, setSortBy] = useState('date_time');
+  const [sortOrder, setSortOrder] = useState('asc');
+
+  const [ticketCounts, setTicketCounts] = useState({});
   const [loading, setLoading] = useState(false);
-  const [actionId, setActionId] = useState(null);
   const [toast, setToast] = useState(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [openFaqIdx, setOpenFaqIdx] = useState(0);
+  const [selectedTicketModal, setSelectedTicketModal] = useState(null);
 
-  // Checkout payment popup & cancel seat-refill guardrail state
   const [checkoutModal, setCheckoutModal] = useState(null);
   const [confirmCancelPrompt, setConfirmCancelPrompt] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('UPI / GPay / PhonePe');
+  const [processingPayment, setProcessingPayment] = useState(false);
 
-  // Search filters
-  const [filters, setFilters] = useState({
-    name: '',
-    venue: '',
-    category: '',
-    min_price: '',
-    max_price: '',
-  });
-
-  // Booking quantities per event id
-  const [ticketCounts, setTicketCounts] = useState({});
-
-  // Admin create event form state (image upload from device primarily + URL option)
   const [imageInputMode, setImageInputMode] = useState('upload');
   const [newEvent, setNewEvent] = useState({
     event_code: '',
@@ -229,70 +135,79 @@ export default function App() {
     venue: '',
     city: 'Pune',
     category: 'concert',
-    image_url: DEFAULT_POSTERS.concert,
     date_time: '',
-    ticket_price: '500',
-    seats_available: '50',
+    ticket_price: '1200',
+    seats_available: '100',
+    image_url: '',
   });
+
+  const [editingEvent, setEditingEvent] = useState(null);
+  const [editImageMode, setEditImageMode] = useState('upload');
   const [seatTopUps, setSeatTopUps] = useState({});
 
-  useEffect(() => {
-    localStorage.setItem('eventic_theme', darkMode ? 'dark' : 'light');
-  }, [darkMode]);
+  const [profileForm, setProfileForm] = useState({
+    name: '',
+    age: '',
+    contact_no: '',
+    location: 'Pune',
+    interests: '',
+  });
+
+  const claims = useMemo(() => (token ? parseJwt(token) : null), [token]);
+  const isAdmin = claims?.role === 'admin';
+
+  const showToast = (message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3800);
+  };
 
   useEffect(() => {
-    localStorage.setItem('eventic_city', selectedCity);
-  }, [selectedCity]);
-
-  useEffect(() => {
-    setNotifications(loadUserNotifications(activeUserKey));
-  }, [activeUserKey]);
-
-  useEffect(() => {
-    if (token) {
-      saveUserNotifications(activeUserKey, notifications);
+    const key = getUserNotificationKey(profile, claims);
+    setNotificationsKey(key);
+    if (!key) {
+      setNotifications([]);
+      return;
     }
-  }, [notifications, activeUserKey, token]);
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || '[]');
+      setNotifications(Array.isArray(saved) ? saved : []);
+    } catch {
+      setNotifications([]);
+    }
+  }, [profile, claims]);
 
-  useEffect(() => {
-    if (!checkoutModal) return undefined;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [checkoutModal]);
-
-  const pushNotification = (title, body) => {
+  const pushNotification = (title, body, targetKey = notificationsKey) => {
+    if (!targetKey) return;
     setNotifications((prev) => {
       const next = [
-        {
-          id: `${Date.now()}-${Math.random()}`,
-          title,
-          body,
-          time: new Date().toLocaleTimeString(),
-          unread: true,
-        },
+        { id: Date.now() + Math.random(), title, body, time: new Date().toLocaleTimeString(), read: false },
         ...prev,
       ];
-      saveUserNotifications(activeUserKey, next);
+      try {
+        localStorage.setItem(targetKey, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors on large base64 data URLs
+      }
       return next;
     });
   };
 
-  const showToast = (message, type = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 4200);
-  };
+  const authHeaders = useMemo(
+    () => ({
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    }),
+    [token]
+  );
 
-  const authHeaders = token
-    ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-    : { 'Content-Type': 'application/json' };
-
-  // ==================== REAL-TIME LOCATION DETECTOR ====================
-  const detectUserLocation = () => {
+  const detectCurrentLocation = () => {
     if (!navigator.geolocation) {
-      showToast('Geolocation not supported in this browser; select a city manually.', 'error');
+      showToast('Geolocation not supported in this browser; select a city pill.', 'error');
       return;
     }
-    setDetectingLocation(true);
+    setDetectingLoc(true);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         try {
@@ -306,56 +221,177 @@ export default function App() {
             data?.address?.town ||
             data?.address?.state_district ||
             'Pune';
-          const matched = CITIES.find((c) => c.toLowerCase() === detectedCity.toLowerCase());
-          const finalCity = matched || detectedCity;
-          setSelectedCity(finalCity);
-          showToast(`Location detected: ${finalCity}`);
+          setSelectedCity(detectedCity);
+          setNewEvent((prev) => ({ ...prev, city: detectedCity }));
+          showToast(`Location detected: ${detectedCity}`);
         } catch {
           setSelectedCity('Pune');
-          showToast('Defaulted to Pune');
+          showToast('Using Pune as default city');
         } finally {
-          setDetectingLocation(false);
-          setCityPickerOpen(false);
+          setDetectingLoc(false);
         }
       },
       () => {
-        setDetectingLocation(false);
-        showToast('Location permission denied — pick any city from the header', 'error');
-      },
-      { timeout: 6000 }
+        setDetectingLoc(false);
+        showToast('Location permission denied — pick any city from the bar.', 'error');
+      }
     );
   };
 
-  // ==================== AUTHENTICATION ====================
+  const fetchEvents = async (customToken = token, overrides = {}) => {
+    const activeToken = customToken || token;
+    if (!activeToken) return;
+
+    const kw = overrides.keyword !== undefined ? overrides.keyword : keyword;
+    const cat = overrides.category !== undefined ? overrides.category : categoryFilter;
+    const ven = overrides.venue !== undefined ? overrides.venue : venueFilter;
+    const startD = overrides.startDate !== undefined ? overrides.startDate : startDateFilter;
+    const endD = overrides.endDate !== undefined ? overrides.endDate : endDateFilter;
+    const avail = overrides.availableOnly !== undefined ? overrides.availableOnly : availableOnly;
+    const sBy = overrides.sortBy !== undefined ? overrides.sortBy : sortBy;
+    const sOrd = overrides.sortOrder !== undefined ? overrides.sortOrder : sortOrder;
+
+    const params = new URLSearchParams();
+    if (kw.trim()) params.set('keyword', kw.trim());
+    if (cat.trim()) params.set('category', cat.trim());
+    if (ven.trim()) params.set('venue', ven.trim());
+    if (startD) params.set('start_date', new Date(`${startD}T00:00:00`).toISOString());
+    if (endD) params.set('end_date', new Date(`${endD}T23:59:59`).toISOString());
+    if (avail) params.set('available_only', 'true');
+    params.set('sort_by', sBy);
+    params.set('sort_order', sOrd);
+
+    const hasFilters = Boolean(
+      kw.trim() || cat.trim() || ven.trim() || startD || endD || avail || sBy !== 'date_time' || sOrd !== 'asc'
+    );
+    const url = hasFilters
+      ? `${API_BASE}/api/events/search?${params.toString()}`
+      : `${API_BASE}/api/events`;
+
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${activeToken}` },
+    });
+    if (res.status === 401) {
+      handleLogout();
+      return;
+    }
+    if (res.ok) {
+      const data = await res.json();
+      setEvents(data);
+    }
+  };
+
+  const fetchMyBookings = async (customToken = token) => {
+    const activeToken = customToken || token;
+    if (!activeToken) return;
+    const res = await fetch(`${API_BASE}/api/bookings/me`, {
+      headers: { Authorization: `Bearer ${activeToken}` },
+    });
+    if (res.ok) {
+      setBookings(await res.json());
+    }
+  };
+
+  const fetchProfileAndWishlist = async (customToken = token) => {
+    const activeToken = customToken || token;
+    if (!activeToken) return;
+    const [pRes, wRes] = await Promise.all([
+      fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+      fetch(`${API_BASE}/api/wishlist`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+    ]);
+    if (pRes.ok) {
+      const pData = await pRes.json();
+      setProfile(pData);
+      setProfileForm({
+        name: pData.name || '',
+        age: pData.age ? String(pData.age) : '',
+        contact_no: pData.contact_no || '',
+        location: pData.location || 'Pune',
+        interests: pData.interests || '',
+      });
+      if (pData.location) {
+        setSelectedCity(pData.location);
+      }
+    }
+    if (wRes.ok) {
+      const wData = await wRes.json();
+      setWishlistIds(wData.event_ids || []);
+    }
+  };
+
+  const fetchAdminExtras = async (customToken = token) => {
+    const activeToken = customToken || token;
+    const decoded = activeToken ? parseJwt(activeToken) : null;
+    if (!activeToken || decoded?.role !== 'admin') return;
+    const [aRes, uRes, anRes] = await Promise.all([
+      fetch(`${API_BASE}/api/admin/audit-logs`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+      fetch(`${API_BASE}/api/admin/users`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+      fetch(`${API_BASE}/api/admin/analytics`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+    ]);
+    if (aRes.ok) setAuditLogs(await aRes.json());
+    if (uRes.ok) setAdminUsers(await uRes.json());
+    if (anRes.ok) setAnalyticsData(await anRes.json());
+  };
+
+  useEffect(() => {
+    if (token) {
+      const decoded = parseJwt(token);
+      setActiveTab(decoded?.role === 'admin' ? 'admin' : 'events');
+      fetchEvents(token);
+      fetchMyBookings(token);
+      fetchProfileAndWishlist(token);
+      fetchAdminExtras(token);
+    }
+  }, [token]);
+
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     try {
-      if (authMode === 'register') {
-        const regRes = await fetch(`${API_BASE}/api/auth/register`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(authForm),
-        });
-        const regData = await regRes.json();
-        if (!regRes.ok) throw new Error(regData.detail || 'Registration failed');
-        showToast('Account created! Signing you in...');
-      }
+      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const body =
+        authMode === 'register'
+          ? {
+              email,
+              password,
+              name: name || email.split('@')[0],
+              age: age ? Number(age) : null,
+              contact_no: contactNo || null,
+              location: location || 'Pune',
+              interests: interests || '',
+            }
+          : { email, password };
 
-      const loginRes = await fetch(`${API_BASE}/api/auth/login`, {
+      const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: authForm.email, password: authForm.password }),
+        body: JSON.stringify(body),
       });
-      const loginData = await loginRes.json();
-      if (!loginRes.ok) throw new Error(loginData.detail || 'Invalid credentials');
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Authentication failed');
+      }
 
-      localStorage.setItem('eventic_token', loginData.access_token);
-      setToken(loginData.access_token);
-      const parsed = parseJwt(loginData.access_token);
-      setUser(parsed);
-      setActiveTab(parsed?.role === 'admin' ? 'admin' : 'events');
-      showToast('Welcome back to Eventic!');
+      if (authMode === 'register') {
+        const loginRes = await fetch(`${API_BASE}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const loginData = await loginRes.json();
+        if (!loginRes.ok) throw new Error(loginData.detail || 'Login after register failed');
+        localStorage.setItem('eventic_token', loginData.access_token);
+        setToken(loginData.access_token);
+        const regNotifKey = `eventic_notifications_email_${email.toLowerCase()}`;
+        pushNotification('Account Created', `Welcome to Eventic, ${name || email}!`, regNotifKey);
+        showToast('Account created and signed in!');
+      } else {
+        localStorage.setItem('eventic_token', data.access_token);
+        setToken(data.access_token);
+        const parsed = parseJwt(data.access_token);
+        setActiveTab(parsed?.role === 'admin' ? 'admin' : 'events');
+        showToast('Welcome back to Eventic!');
+      }
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -366,184 +402,54 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('eventic_token');
     setToken('');
-    setUser(null);
+    setProfile(null);
     setEvents([]);
     setBookings([]);
-    setWishlistIds([]);
     setNotifications([]);
+    setNotificationsKey(null);
     setCheckoutModal(null);
     setConfirmCancelPrompt(false);
+    setEditingEvent(null);
   };
 
-  // Convert uploaded device image to a data URL so any image dimension fits seamlessly
-  const handleImageFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      showToast('Please choose a valid image file', 'error');
+  const openCheckoutWithHold = async (ev) => {
+    if (isAdmin) {
+      showToast('Admin accounts cannot book tickets. Switch to a User account to book.', 'error');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setNewEvent((prev) => ({ ...prev, image_url: reader.result }));
-        showToast('Device image loaded into event card frame');
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // ==================== DATA FETCHERS ====================
-  const fetchEvents = async (useSearch = false) => {
-    if (!token) return;
+    const qty = Number(ticketCounts[ev.id] || 1);
     setLoading(true);
     try {
-      let url = `${API_BASE}/api/events`;
-      if (useSearch) {
-        const params = new URLSearchParams();
-        Object.entries(filters).forEach(([k, v]) => {
-          if (v !== '' && v !== null) params.append(k, v);
-        });
-        url = `${API_BASE}/api/events/search?${params.toString()}`;
-      }
-      const res = await fetch(url, { headers: authHeaders });
-      if (res.status === 401) return handleLogout();
+      const res = await fetch(`${API_BASE}/api/events/${ev.id}/hold`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ tickets: qty }),
+      });
       const data = await res.json();
-      const list = Array.isArray(data) ? data : [];
+      if (!res.ok) throw new Error(data.detail || 'Unable to lock seats');
 
-      // Admins only see events created by them
-      const parsedCurrent = parseJwt(token);
-      if (parsedCurrent?.role === 'admin') {
-        const currentUserId = Number(parsedCurrent.sub);
-        const owned = list.filter((ev) => {
-          if (ev.created_by_user_id != null) {
-            return Number(ev.created_by_user_id) === currentUserId;
-          }
-          return true;
-        });
-        setEvents(owned);
-      } else {
-        setEvents(list);
-      }
-    } catch {
-      showToast('Failed to load events', 'error');
+      const unitPrice = Number(ev.ticket_price);
+      const total = Math.round(unitPrice * qty * 100) / 100;
+
+      setConfirmCancelPrompt(false);
+      setCheckoutModal({
+        hold: data,
+        event: ev,
+        qty,
+        unitPrice,
+        total,
+      });
+      await fetchEvents();
+    } catch (err) {
+      showToast(err.message, 'error');
     } finally {
       setLoading(false);
     }
   };
 
-  const fetchBookings = async () => {
-    if (!token) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/bookings/me`, { headers: authHeaders });
-      if (res.ok) {
-        const data = await res.json();
-        setBookings(Array.isArray(data) ? data : []);
-      }
-    } catch {
-      showToast('Failed to load bookings', 'error');
-    }
-  };
-
-  const fetchProfileAndWishlist = async () => {
-    if (!token) return;
-    try {
-      const [profRes, wishRes] = await Promise.all([
-        fetch(`${API_BASE}/api/users/me`, { headers: authHeaders }),
-        fetch(`${API_BASE}/api/wishlist`, { headers: authHeaders }),
-      ]);
-      if (profRes.ok) {
-        const p = await profRes.json();
-        setProfile({
-          name: p.name || '',
-          email: p.email || '',
-          age: p.age ?? '',
-          contact_no: p.contact_no || '',
-          location: p.location || 'Pune',
-          interests: p.interests || '',
-        });
-      }
-      if (wishRes.ok) {
-        const w = await wishRes.json();
-        setWishlistIds(Array.isArray(w.event_ids) ? w.event_ids : []);
-      }
-    } catch {
-      // Ignore optional profile fetch errors in offline mock tests
-    }
-  };
-
-  const fetchAdminData = async () => {
-    if (!token) return;
-    try {
-      const [logsRes, usersRes, statsRes] = await Promise.all([
-        fetch(`${API_BASE}/api/admin/audit-logs`, { headers: authHeaders }),
-        fetch(`${API_BASE}/api/admin/users`, { headers: authHeaders }),
-        fetch(`${API_BASE}/api/admin/analytics`, { headers: authHeaders }),
-      ]);
-      if (logsRes.ok) setAuditLogs(await logsRes.json());
-      if (usersRes.ok) setAdminUsers(await usersRes.json());
-      if (statsRes.ok) setAnalytics(await statsRes.json());
-    } catch {
-      showToast('Failed to refresh admin insights', 'error');
-    }
-  };
-
-  useEffect(() => {
-    if (!token) return;
-    const parsed = parseJwt(token);
-    fetchEvents(false);
-    fetchProfileAndWishlist();
-    if (parsed?.role === 'admin') {
-      fetchAdminData();
-    } else {
-      fetchBookings();
-    }
-  }, [token]);
-
-  // ==================== CHECKOUT PAYMENT SIMULATION & SEAT REFILL ====================
-  const handleInitiateCheckout = async (ev) => {
-    if (user?.role === 'admin') {
-      showToast('Admin accounts cannot book tickets', 'error');
-      return;
-    }
-    const tickets = Number(ticketCounts[ev.id] || 1);
-    setActionId(`book-${ev.id}`);
-    try {
-      // Reserve seats temporarily via 5-minute TTL hold while user completes payment
-      const res = await fetch(`${API_BASE}/api/events/${ev.id}/hold`, {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({ tickets, ttl_minutes: 5 }),
-      });
-      const holdData = await res.json();
-      if (!res.ok) throw new Error(holdData.detail || 'Could not hold seats for checkout');
-
-      const pricing = computeDynamicPricing(ev.ticket_price, ev.seats_available, ev.initial_seats);
-      const subtotal = Number((pricing.unitPrice * tickets).toFixed(2));
-      const fee = Number((subtotal * 0.05).toFixed(2));
-      const total = Number((subtotal + fee).toFixed(2));
-
-      setConfirmCancelPrompt(false);
-      setCheckoutModal({
-        hold: holdData,
-        event: ev,
-        tickets,
-        unitPrice: pricing.unitPrice,
-        subtotal,
-        fee,
-        total,
-      });
-      fetchEvents(false);
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setActionId(null);
-    }
-  };
-
-  const handleConfirmPayment = async () => {
+  const confirmCheckoutPayment = async () => {
     if (!checkoutModal) return;
-    setActionId('paying');
+    setProcessingPayment(true);
     try {
       const res = await fetch(`${API_BASE}/api/holds/${checkoutModal.hold.id}/confirm`, {
         method: 'POST',
@@ -552,118 +458,70 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Payment confirmation failed');
 
-      const msg = `Booked ${checkoutModal.tickets} ticket(s) for ₹${data.total_price}!`;
-      showToast(msg);
       pushNotification(
-        'Ticket Payment Confirmed',
-        `${checkoutModal.event.name} (${checkoutModal.tickets} seat(s)) • Paid ₹${data.total_price}`
+        'Ticket Confirmed',
+        `${checkoutModal.qty} × ${checkoutModal.event.name} (${formatINR(data.total_price)}) via ${paymentMethod}`
       );
+      showToast(`Booked ${checkoutModal.qty} ticket(s) for ${formatINR(data.total_price)}!`);
       setCheckoutModal(null);
       setConfirmCancelPrompt(false);
-      fetchEvents(false);
-      fetchBookings();
+      await Promise.all([fetchEvents(), fetchMyBookings(), fetchAdminExtras()]);
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
-      setActionId(null);
+      setProcessingPayment(false);
     }
   };
 
-  const handleAbandonAndRefillSeats = async () => {
+  const releaseHoldAndCloseCheckout = async () => {
     if (!checkoutModal) return;
-    setActionId('releasing');
+    setProcessingPayment(true);
     try {
-      const res = await fetch(`${API_BASE}/api/holds/${checkoutModal.hold.id}/release`, {
+      await fetch(`${API_BASE}/api/holds/${checkoutModal.hold.id}/release`, {
         method: 'POST',
         headers: authHeaders,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Could not release held seats');
-
-      showToast(
-        `Payment cancelled — ${checkoutModal.tickets} seat(s) automatically refilled into inventory.`
-      );
       pushNotification(
-        'Checkout Cancelled & Seats Refilled',
-        `${checkoutModal.tickets} seat(s) for ${checkoutModal.event.name} were released back to inventory.`
+        'Payment Cancelled — Seats Refilled',
+        `Hold released for ${checkoutModal.event.name}; ${checkoutModal.qty} seat(s) returned to pool.`
       );
+      showToast('Payment cancelled — held seats immediately refilled!');
       setCheckoutModal(null);
       setConfirmCancelPrompt(false);
-      fetchEvents(false);
+      await fetchEvents();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
-      setActionId(null);
+      setProcessingPayment(false);
     }
   };
 
-  const handleJoinWaitlist = async (ev) => {
-    if (user?.role === 'admin') return;
-    const tickets = Number(ticketCounts[ev.id] || 1);
-    setActionId(`waitlist-${ev.id}`);
+  const handleJoinWaitlist = async (eventId) => {
+    if (isAdmin) {
+      showToast('Admin accounts cannot join waitlists.', 'error');
+      return;
+    }
+    const qty = Number(ticketCounts[eventId] || 1);
+    setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/events/${ev.id}/waitlist`, {
+      const res = await fetch(`${API_BASE}/api/events/${eventId}/waitlist`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ tickets }),
+        body: JSON.stringify({ tickets: qty }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Could not join waitlist');
-      showToast(`Joined FIFO waitlist (#${data.id}) for ${ev.name}!`);
-      pushNotification(
-        'Joined Sold-Out Waitlist',
-        `Position #${data.id} for ${ev.name} (${tickets} ticket(s)). Auto-promotes if seats open.`
-      );
+      pushNotification('Joined Waitlist', `Queued for ${qty} ticket(s) (Position #${data.id})`);
+      showToast(`Added to FIFO waitlist (#${data.id})!`);
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
-      setActionId(null);
-    }
-  };
-
-  const handleToggleWishlist = async (eventId) => {
-    if (user?.role === 'admin') return;
-    try {
-      const res = await fetch(`${API_BASE}/api/wishlist/${eventId}`, {
-        method: 'POST',
-        headers: authHeaders,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setWishlistIds(Array.isArray(data.event_ids) ? data.event_ids : []);
-        showToast('Updated Your Favourites');
-      }
-    } catch {
-      showToast('Could not update favourites', 'error');
-    }
-  };
-
-  const handleSaveProfile = async (e) => {
-    e.preventDefault();
-    try {
-      const payload = {
-        name: profile.name,
-        age: profile.age === '' ? null : Number(profile.age),
-        contact_no: profile.contact_no || null,
-        location: profile.location || 'Pune',
-        interests: profile.interests || '',
-      };
-      const res = await fetch(`${API_BASE}/api/users/me`, {
-        method: 'PUT',
-        headers: authHeaders,
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) throw new Error('Failed to save profile');
-      if (profile.location) setSelectedCity(profile.location);
-      showToast('Profile saved successfully!');
-      pushNotification('Profile Updated', `Location set to ${payload.location}`);
-    } catch (err) {
-      showToast(err.message, 'error');
+      setLoading(false);
     }
   };
 
   const handleCancelBooking = async (bookingId) => {
-    setActionId(`cancel-${bookingId}`);
+    setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/bookings/${bookingId}/cancel`, {
         method: 'POST',
@@ -671,136 +529,279 @@ export default function App() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Cancel failed');
-      showToast('Booking cancelled and seats restored.');
-      pushNotification('Booking Cancelled', `Booking #${bookingId} cancelled and seats restored.`);
-      fetchEvents(false);
-      fetchBookings();
+      pushNotification('Booking Cancelled', `Booking #${bookingId} cancelled & seats restored.`);
+      showToast(`Booking #${bookingId} cancelled and seats restored!`);
+      await Promise.all([fetchEvents(), fetchMyBookings(), fetchAdminExtras()]);
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
-      setActionId(null);
+      setLoading(false);
     }
   };
 
-  // ==================== ADMIN ACTIONS ====================
-  const handleCreateEvent = async (e) => {
-    e.preventDefault();
-    const numericPrice = Number(newEvent.ticket_price);
-    if (numericPrice < 500 || numericPrice > 3000) {
-      showToast('Ticket price must be between ₹500 and ₹3,000', 'error');
+  const handleToggleWishlist = async (eventId) => {
+    if (isAdmin) {
+      showToast('Favourites are available for attendee accounts.', 'error');
       return;
     }
     try {
-      const payload = {
-        ...newEvent,
-        created_by_user_id: Number(user?.sub) || undefined,
-        date_time: new Date(newEvent.date_time).toISOString(),
-        ticket_price: numericPrice,
-        seats_available: Number(newEvent.seats_available),
-      };
+      const res = await fetch(`${API_BASE}/api/wishlist/${eventId}`, {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setWishlistIds(data.event_ids || []);
+        showToast('Updated Your Favourites');
+      }
+    } catch {
+      showToast('Failed to update favourites', 'error');
+    }
+  };
+
+  const handleFileUpload = (e, target = 'create') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (PNG, JPG, WebP).', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        if (target === 'edit') {
+          setEditingEvent((prev) => (prev ? { ...prev, image_url: reader.result } : null));
+        } else {
+          setNewEvent((prev) => ({ ...prev, image_url: reader.result }));
+        }
+        showToast('Image loaded from device!');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCreateEvent = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      const priceVal = Number(newEvent.ticket_price);
+      if (priceVal < 500 || priceVal > 3000) {
+        throw new Error('Ticket price must be between ₹500 and ₹3,000');
+      }
+      const isoDate = new Date(newEvent.date_time).toISOString();
       const res = await fetch(`${API_BASE}/api/events`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...newEvent,
+          city: newEvent.city || selectedCity || 'Pune',
+          date_time: isoDate,
+          ticket_price: priceVal,
+          seats_available: Number(newEvent.seats_available),
+          image_url: newEvent.image_url?.trim() || null,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Failed to create event');
-      showToast(`Published ${data.name}!`);
-      pushNotification('Event Published', `${data.name} (${data.city}) is now live.`);
+      pushNotification('Event Published', `Published "${data.name}" in ${data.city || 'Pune'} at ${formatINR(data.ticket_price)}`);
+      showToast(`Event "${data.name}" created!`);
       setNewEvent({
         event_code: '',
         name: '',
         venue: '',
-        city: 'Pune',
+        city: selectedCity || 'Pune',
         category: 'concert',
-        image_url: DEFAULT_POSTERS.concert,
         date_time: '',
-        ticket_price: '500',
-        seats_available: '50',
+        ticket_price: '1200',
+        seats_available: '100',
+        image_url: '',
       });
-      fetchEvents(false);
-      fetchAdminData();
+      await Promise.all([fetchEvents(), fetchAdminExtras()]);
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openEditEventModal = (ev) => {
+    const dt = new Date(ev.date_time);
+    const localIso = Number.isNaN(dt.getTime())
+      ? ''
+      : new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    setEditImageMode(ev.image_url?.startsWith('data:') ? 'upload' : 'link');
+    setEditingEvent({
+      id: ev.id,
+      event_code: ev.event_code,
+      name: ev.name,
+      venue: ev.venue,
+      city: ev.city || 'Pune',
+      category: ev.category,
+      date_time: localIso,
+      ticket_price: String(ev.ticket_price),
+      seats_available: String(ev.seats_available),
+      image_url: ev.image_url || '',
+    });
+  };
+
+  const handleSaveEditedEvent = async (e) => {
+    e.preventDefault();
+    if (!editingEvent) return;
+    setLoading(true);
+    try {
+      const priceVal = Number(editingEvent.ticket_price);
+      const body = {
+        event_code: editingEvent.event_code,
+        name: editingEvent.name,
+        venue: editingEvent.venue,
+        city: editingEvent.city,
+        category: editingEvent.category,
+        ticket_price: priceVal,
+        seats_available: Number(editingEvent.seats_available),
+        image_url: editingEvent.image_url?.trim() || null,
+      };
+      if (editingEvent.date_time) {
+        body.date_time = new Date(editingEvent.date_time).toISOString();
+      }
+      const res = await fetch(`${API_BASE}/api/events/${editingEvent.id}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Failed to update event');
+      pushNotification('Event Updated', `Updated "${data.name}" (${data.event_code})`);
+      showToast(`Updated "${data.name}"!`);
+      setEditingEvent(null);
+      await Promise.all([fetchEvents(), fetchAdminExtras()]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleAddSeats = async (eventId) => {
-    const seats = Number(seatTopUps[eventId] || 10);
+    const addCount = Number(seatTopUps[eventId] || 10);
+    setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/events/${eventId}/add-seats`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ seats }),
+        body: JSON.stringify({ additional_seats: addCount }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Could not add seats');
-      showToast(`Added ${seats} seats (Available: ${data.seats_available})`);
-      pushNotification('Seats Added', `Added ${seats} seat(s) to event #${eventId}.`);
-      fetchEvents(false);
-      fetchAdminData();
+      if (!res.ok) throw new Error(data.detail || 'Failed to add seats');
+      pushNotification('Seat Pool Expanded', `Added +${addCount} seats to event #${eventId}`);
+      showToast(`Added +${addCount} seats!`);
+      await Promise.all([fetchEvents(), fetchAdminExtras()]);
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleDeleteEvent = async (eventId) => {
+    setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/events/${eventId}`, {
         method: 'DELETE',
         headers: authHeaders,
       });
-      if (!res.ok) throw new Error('Delete failed');
-      showToast('Event removed');
-      pushNotification('Event Removed', `Deleted event #${eventId}.`);
-      fetchEvents(false);
-      fetchAdminData();
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Delete failed');
+      }
+      pushNotification('Event Removed', `Deleted event #${eventId}`);
+      showToast('Event deleted');
+      await Promise.all([fetchEvents(), fetchAdminExtras()]);
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
-  const surfaceBg = darkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900';
-  const cardBg = darkMode
-    ? 'bg-slate-900/90 border-slate-800 text-slate-100'
-    : 'bg-white border-slate-200/90 text-slate-900';
-  const inputBg = darkMode
-    ? 'bg-slate-800/80 border-slate-700 text-slate-100 placeholder-slate-400'
-    : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400';
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/users/me`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          name: profileForm.name,
+          age: profileForm.age ? Number(profileForm.age) : null,
+          contact_no: profileForm.contact_no || null,
+          location: profileForm.location || 'Pune',
+          interests: profileForm.interests || '',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Profile update failed');
+      setProfile(data);
+      if (data.location) setSelectedCity(data.location);
+      pushNotification('Profile Saved', `Updated profile details for ${data.name}`);
+      showToast('Profile saved!');
+      if (isAdmin) await fetchAdminExtras();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  // ==================== AUTH SCREEN ====================
+  const eventMap = useMemo(() => {
+    const map = {};
+    for (const ev of events) map[ev.id] = ev;
+    return map;
+  }, [events]);
+
+  const recommendedInCity = useMemo(() => {
+    const cityLower = (selectedCity || '').toLowerCase();
+    const matches = events.filter((ev) => (ev.city || '').toLowerCase().includes(cityLower));
+    return matches.length > 0 ? matches : events.slice(0, 3);
+  }, [events, selectedCity]);
+
+  const favouriteEvents = useMemo(
+    () => events.filter((ev) => wishlistIds.includes(ev.id)),
+    [events, wishlistIds]
+  );
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
   if (!token) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-950 via-rose-950 to-indigo-950 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-gradient-to-br from-rose-950 via-slate-950 to-slate-900 text-white flex items-center justify-center p-4">
         {toast && (
           <div
-            className={`fixed top-5 right-5 px-4 py-3 rounded-xl shadow-2xl text-white text-sm font-medium z-50 ${
-              toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+            className={`fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl text-sm font-medium ${
+              toast.type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
             }`}
           >
-            {toast.message}
+            {toast.type === 'error' ? <AlertCircle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+            <span>{toast.message}</span>
           </div>
         )}
-        <div className="bg-white/95 backdrop-blur-xl w-full max-w-md rounded-3xl shadow-2xl p-8 border border-white/20">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2 text-rose-600 font-extrabold text-2xl tracking-tight">
-              <Ticket className="w-7 h-7" />
-              <span>Eventic</span>
-            </div>
-            <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-rose-50 text-rose-700">
-              ₹500–₹3,000 Live
-            </span>
-          </div>
-          <p className="text-slate-500 text-sm mb-6">
-            Discover concerts, tech summits, sports & live theatre across India.
-          </p>
 
-          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl mb-6">
+        <div className="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-2xl p-8 shadow-2xl backdrop-blur">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-11 h-11 rounded-xl bg-rose-600 flex items-center justify-center shadow-lg shadow-rose-600/30">
+              <Ticket className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight">Eventic</h1>
+              <p className="text-xs text-slate-400">Discover concerts, tech summits, sports &amp; live theatre</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 bg-slate-950 p-1 rounded-xl mb-6 border border-slate-800">
             <button
               type="button"
               onClick={() => setAuthMode('login')}
-              className={`py-2 rounded-lg text-xs font-bold transition ${
-                authMode === 'login' ? 'bg-white shadow-sm text-rose-600' : 'text-slate-600 hover:text-slate-900'
+              className={`py-2 rounded-lg text-sm font-semibold transition ${
+                authMode === 'login' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
               Sign In
@@ -808,8 +809,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAuthMode('register')}
-              className={`py-2 rounded-lg text-xs font-bold transition ${
-                authMode === 'register' ? 'bg-white shadow-sm text-rose-600' : 'text-slate-600 hover:text-slate-900'
+              className={`py-2 rounded-lg text-sm font-semibold transition ${
+                authMode === 'register' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
               Create Account
@@ -818,1274 +819,1527 @@ export default function App() {
 
           <form onSubmit={handleAuthSubmit} className="space-y-4">
             {authMode === 'register' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Full Name</label>
-                <input
-                  required
-                  type="text"
-                  placeholder="Yash Patil"
-                  value={authForm.name}
-                  onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
-                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500 transition"
-                />
-              </div>
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Yash Patil"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Age</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="120"
+                      value={age}
+                      onChange={(e) => setAge(e.target.value)}
+                      placeholder="21"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Contact No.</label>
+                    <input
+                      type="text"
+                      value={contactNo}
+                      onChange={(e) => setContactNo(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">City / Location</label>
+                    <input
+                      type="text"
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
+                      placeholder="Pune"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Interests</label>
+                    <input
+                      type="text"
+                      value={interests}
+                      onChange={(e) => setInterests(e.target.value)}
+                      placeholder="Music, Tech"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                    />
+                  </div>
+                </div>
+              </>
             )}
+
             <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Email</label>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Email</label>
               <input
-                required
                 type="email"
-                placeholder="you@example.com"
-                value={authForm.email}
-                onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500 transition"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Password</label>
-              <input
                 required
-                type="password"
-                placeholder="••••••••"
-                value={authForm.password}
-                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500 transition"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="user@eventic.com"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Password</label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+              />
+            </div>
+
             <button
-              disabled={loading}
               type="submit"
-              className="w-full bg-rose-600 hover:bg-rose-700 text-white font-semibold py-2.5 rounded-xl transition shadow-lg shadow-rose-600/25"
+              disabled={loading}
+              className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 font-semibold text-sm transition disabled:opacity-50"
             >
-              {loading ? 'Please wait...' : authMode === 'login' ? 'Sign In' : 'Register & Sign In'}
+              {loading ? 'Please wait...' : authMode === 'register' ? 'Create Account' : 'Sign In'}
             </button>
           </form>
 
-          {authMode === 'login' && (
-            <div className="mt-6 pt-5 border-t border-slate-200">
-              <p className="text-xs text-slate-400 text-center mb-2">Quick Fill Seeded Accounts</p>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAuthForm({ name: '', email: 'user@eventic.com', password: 'User123!' })}
-                  className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-lg font-semibold transition"
-                >
-                  Demo User
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAuthForm({ name: '', email: 'admin@eventic.com', password: 'Admin123!' })}
-                  className="text-xs bg-rose-50 hover:bg-rose-100 text-rose-700 py-2 rounded-lg font-semibold transition"
-                >
-                  Demo Admin
-                </button>
-              </div>
+          <div className="mt-6 pt-5 border-t border-slate-800 text-xs text-slate-400 space-y-2">
+            <p className="font-semibold text-slate-300">Seeded Demo Accounts:</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setEmail('user@eventic.com');
+                  setPassword('UserPass123!');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+              >
+                Demo User
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setEmail('admin@eventic.com');
+                  setPassword('AdminPass123!');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+              >
+                Demo Admin
+              </button>
             </div>
-          )}
+          </div>
         </div>
       </div>
     );
   }
 
-  const unreadCount = notifications.filter((n) => n.unread).length;
-  const isAdmin = user?.role === 'admin';
-
-  // Location-suggested events rail for users
-  const locationSuggestedEvents =
-    selectedCity === 'All Cities'
-      ? events.slice(0, 3)
-      : events.filter((ev) => (ev.city || 'Pune').toLowerCase() === selectedCity.toLowerCase());
-
-  const displayedEvents =
-    activeTab === 'favourites' ? events.filter((ev) => wishlistIds.includes(ev.id)) : events;
-
-  const userSidebarItems = [
-    { id: 'events', label: 'Explore Events', icon: Sparkles },
-    { id: 'notifications', label: 'Notifications', icon: Bell, badge: unreadCount },
-    { id: 'profile', label: 'Your Profile', icon: User },
-    { id: 'bookings', label: 'Your Booking History', icon: Ticket, badge: bookings.length },
-    { id: 'favourites', label: 'Your Favourites', icon: Heart, badge: wishlistIds.length },
-    { id: 'settings', label: 'Settings', icon: Settings },
-    { id: 'help', label: 'Help & FAQs', icon: HelpCircle },
-  ];
-
-  // Admin Studio items placed cleanly on top for Admins
-  const adminSidebarItems = [
-    { id: 'admin', label: 'Admin Studio (My Events)', icon: ShieldCheck },
-    { id: 'analytics', label: 'Analytics & Insights', icon: BarChart3 },
-    { id: 'users_dir', label: 'Registered Users', icon: Users },
-    { id: 'audit', label: 'Audit Logs', icon: ScrollText },
-    { id: 'notifications', label: 'Admin Notifications', icon: Bell, badge: unreadCount },
-  ];
-
-  // Reusable Event Card with aspect-safe poster framing (handles 120x340, 340x120, 300x300 cleanly)
-  const renderEventCard = (ev, highlighted = false) => {
-    const baseline = ev.initial_seats || Math.max(ev.seats_available, 1);
-    const fillPercent = Math.min(100, Math.max(0, Math.round((ev.seats_available / baseline) * 100)));
-    const pricing = computeDynamicPricing(ev.ticket_price, ev.seats_available, ev.initial_seats);
-    const isFav = wishlistIds.includes(ev.id);
-    const poster = ev.image_url || DEFAULT_POSTERS[ev.category?.toLowerCase()] || DEFAULT_POSTERS.concert;
-
-    return (
-      <div
-        key={`${highlighted ? 'loc-' : ''}${ev.id}`}
-        className={`rounded-2xl shadow-sm border overflow-hidden flex flex-col justify-between hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 ${cardBg} ${
-          highlighted ? 'ring-2 ring-rose-500/40' : ''
-        }`}
-      >
-        <div>
-          <div className="relative h-48 w-full overflow-hidden bg-slate-900 flex items-center justify-center">
-            <img
-              src={poster}
-              alt={ev.name}
-              className="w-full h-full object-cover object-center"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/20 to-transparent" />
-
-            <div className="absolute top-3 left-3 flex items-center gap-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-rose-600 text-white shadow">
-                {ev.category}
-              </span>
-              {ev.city && (
-                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-950/75 text-white backdrop-blur-sm">
-                  {ev.city}
-                </span>
-              )}
-            </div>
-
-            {!isAdmin && (
-              <button
-                type="button"
-                onClick={() => handleToggleWishlist(ev.id)}
-                aria-label="Toggle favourite"
-                className={`absolute top-3 right-3 p-2 rounded-full backdrop-blur-md transition ${
-                  isFav ? 'bg-rose-600 text-white' : 'bg-slate-950/60 text-white hover:bg-rose-600'
-                }`}
-              >
-                <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
-              </button>
-            )}
-
-            <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between text-white">
-              <h3 className="font-bold text-base leading-snug line-clamp-1">{ev.name}</h3>
-              {pricing.tier !== 'standard' && ev.seats_available > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 shrink-0 ml-2">
-                  <Flame className="w-3 h-3" />
-                  {pricing.tier === 'peak' ? '+30% Peak' : '+15% Surge'}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="p-5 pb-4">
-            <div className="space-y-1.5 text-xs text-slate-500 dark:text-slate-400 mb-4">
-              <p className="flex items-center gap-2">
-                <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                <span className="truncate">{ev.venue}</span>
-              </p>
-              <p className="flex items-center gap-2">
-                <Calendar className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                <span>{new Date(ev.date_time).toLocaleString()}</span>
-              </p>
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span
-                  className={
-                    ev.seats_available > 0 ? 'text-emerald-500 font-semibold' : 'text-rose-500 font-bold'
-                  }
-                >
-                  {ev.seats_available > 0 ? `${ev.seats_available} seats left` : 'Sold Out'}
-                </span>
-                <span className="text-slate-400 font-mono">{fillPercent}% open</span>
-              </div>
-              <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${
-                    ev.seats_available === 0
-                      ? 'bg-rose-500'
-                      : fillPercent < 25
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${fillPercent}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div
-          className={`px-5 py-3.5 border-t flex items-center justify-between gap-2 ${
-            darkMode ? 'border-slate-800 bg-slate-900/60' : 'border-slate-100 bg-slate-50/70'
-          }`}
-        >
-          <div>
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Per Ticket</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-lg font-extrabold">₹{pricing.unitPrice}</span>
-              {pricing.tier !== 'standard' && ev.seats_available > 0 && (
-                <span className="text-xs line-through text-slate-400">₹{ev.ticket_price}</span>
-              )}
-            </div>
-          </div>
-
-          {isAdmin ? (
-            <span className="text-xs font-semibold text-amber-500 bg-amber-500/10 px-3 py-1.5 rounded-xl">
-              Admin View Only
-            </span>
-          ) : ev.seats_available > 0 ? (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                min="1"
-                max={ev.seats_available}
-                value={ticketCounts[ev.id] || 1}
-                onChange={(e) => setTicketCounts({ ...ticketCounts, [ev.id]: e.target.value })}
-                className={`w-14 border rounded-xl px-2 py-1.5 text-sm text-center font-semibold ${inputBg}`}
-              />
-              <button
-                disabled={actionId === `book-${ev.id}`}
-                onClick={() => handleInitiateCheckout(ev)}
-                className="bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold px-4 py-2 rounded-xl shadow-sm transition inline-flex items-center gap-1"
-              >
-                <span>Book</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              disabled={actionId === `waitlist-${ev.id}`}
-              onClick={() => handleJoinWaitlist(ev)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-sm transition"
-            >
-              <BellPlus className="w-3.5 h-3.5" />
-              Join Waitlist
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  };
+  const navItems = isAdmin
+    ? [
+        { id: 'admin', label: 'Admin Studio', icon: ShieldCheck, badge: null },
+        { id: 'events', label: 'My Created Events', icon: Compass, badge: null },
+        { id: 'notifications', label: 'Notifications', icon: Bell, badge: unreadCount || null },
+        { id: 'profile', label: 'Admin Profile', icon: UserIcon, badge: null },
+        { id: 'settings', label: 'Settings', icon: Settings, badge: null },
+        { id: 'help', label: 'Help & FAQs', icon: HelpCircle, badge: null },
+      ]
+    : [
+        { id: 'events', label: 'Explore Events', icon: Compass, badge: null },
+        { id: 'notifications', label: 'Notifications', icon: Bell, badge: unreadCount || null },
+        { id: 'profile', label: 'Your Profile', icon: UserIcon, badge: null },
+        { id: 'bookings', label: 'Your Booking History', icon: History, badge: bookings.length || null },
+        { id: 'favourites', label: 'Your Favourites', icon: Heart, badge: favouriteEvents.length || null },
+        { id: 'settings', label: 'Settings', icon: Settings, badge: null },
+        { id: 'help', label: 'Help & FAQs', icon: HelpCircle, badge: null },
+      ];
 
   return (
-    <div className={`min-h-screen flex flex-col transition-colors duration-200 ${surfaceBg}`}>
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
       {toast && (
         <div
-          className={`fixed top-5 right-5 px-4 py-3 rounded-xl shadow-2xl text-white text-sm font-medium z-50 ${
-            toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-2xl text-sm font-medium ${
+            toast.type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
           }`}
         >
-          {toast.message}
+          {toast.type === 'error' ? <AlertCircle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+          <span>{toast.message}</span>
         </div>
       )}
 
-      {/* ==================== REAL-TIME PAYMENT INVOICE & SEAT REFILL GUARDRAIL MODAL ==================== */}
-      {checkoutModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`w-full max-w-md rounded-3xl border shadow-2xl overflow-hidden ${cardBg}`}>
-            <div className="px-6 py-4 bg-gradient-to-r from-rose-600 to-indigo-600 text-white flex items-center justify-between">
-              <div>
-                <p className="text-[11px] uppercase tracking-wider font-bold opacity-85">
-                  Instant Checkout & Invoice
-                </p>
-                <h3 className="font-bold text-lg">{checkoutModal.event.name}</h3>
-              </div>
-              <button
-                type="button"
-                aria-label="Close checkout"
-                onClick={() => setConfirmCancelPrompt(true)}
-                className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div className="flex items-center justify-between text-xs px-3.5 py-2.5 rounded-xl bg-amber-500/15 text-amber-500 font-semibold">
-                <span>Seats Temporarily Locked</span>
-                <span className="font-mono">
-                  {formatCountdown(checkoutModal.hold.expires_at, nowMs)} left
-                </span>
-              </div>
-
-              <div
-                className={`rounded-2xl p-4 space-y-2 text-sm border ${
-                  darkMode ? 'bg-slate-800/70 border-slate-700' : 'bg-slate-50 border-slate-200'
-                }`}
-              >
-                <div className="flex justify-between">
-                  <span className="text-slate-400">
-                    Tickets ({checkoutModal.tickets} × ₹{checkoutModal.unitPrice})
-                  </span>
-                  <span className="font-semibold">₹{checkoutModal.subtotal}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Platform & M-Ticket Fee (5%)</span>
-                  <span className="font-semibold">₹{checkoutModal.fee}</span>
-                </div>
-                <div className="pt-2 border-t border-slate-300/30 flex justify-between text-base font-extrabold">
-                  <span>Total Payable</span>
-                  <span className="text-rose-600">₹{checkoutModal.total}</span>
-                </div>
-              </div>
-
-              {confirmCancelPrompt ? (
-                <div className="rounded-2xl bg-rose-500/10 border border-rose-500/40 p-4 space-y-3">
-                  <p className="text-sm font-bold text-rose-600 dark:text-rose-400">
-                    Are you cancelling?
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-300">
-                    If you cancel without paying, your {checkoutModal.tickets} reserved seat(s) will be
-                    immediately refilled into live inventory.
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={actionId === 'releasing'}
-                      onClick={handleAbandonAndRefillSeats}
-                      className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold py-2.5 rounded-xl"
-                    >
-                      Yes, Cancel & Refill
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCancelPrompt(false)}
-                      className="bg-slate-200 dark:bg-slate-700 text-xs font-bold py-2.5 rounded-xl"
-                    >
-                      No, Continue Pay
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    disabled={actionId === 'paying'}
-                    onClick={handleConfirmPayment}
-                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow-lg shadow-emerald-600/25 transition"
-                  >
-                    {actionId === 'paying'
-                      ? 'Processing Payment...'
-                      : `Pay ₹${checkoutModal.total} & Confirm Tickets`}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmCancelPrompt(true)}
-                    className="w-full text-xs text-slate-400 hover:text-rose-500 py-1.5 font-semibold"
-                  >
-                    Cancel Payment
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== TOP HEADER WITH REAL-TIME LOCATION DETECTOR ==================== */}
-      <header
-        className={`sticky top-0 z-30 border-b backdrop-blur-md ${
-          darkMode ? 'bg-slate-950/85 border-slate-800' : 'bg-white/90 border-slate-200'
-        }`}
-      >
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 py-3">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => setMobileSidebarOpen((v) => !v)}
-              className="lg:hidden p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Toggle sidebar"
+              onClick={() => setSidebarOpen((s) => !s)}
+              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200"
+              title="Toggle Navigation Sidebar"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-rose-600 font-extrabold text-xl tracking-tight">
-              <Ticket className="w-6 h-6" />
-              <span>Eventic</span>
-            </div>
-
-            {!isAdmin && (
-              <div className="relative ml-2">
-                <button
-                  type="button"
-                  onClick={() => setCityPickerOpen((o) => !o)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
-                    darkMode
-                      ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-rose-500'
-                      : 'bg-rose-50/70 border-rose-200 text-rose-700 hover:bg-rose-100/70'
-                  }`}
-                >
-                  <MapPin className="w-3.5 h-3.5 text-rose-600" />
-                  <span>{selectedCity}</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-
-                {cityPickerOpen && (
-                  <div
-                    className={`absolute left-0 mt-2 w-64 rounded-2xl border shadow-2xl p-3 z-40 space-y-2 ${cardBg}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={detectUserLocation}
-                      disabled={detectingLocation}
-                      className="w-full flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold py-2 px-3 rounded-xl transition"
-                    >
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>{detectingLocation ? 'Detecting GPS...' : 'Detect My Location'}</span>
-                    </button>
-                    <div className="grid grid-cols-2 gap-1.5 pt-1">
-                      {CITIES.map((city) => (
-                        <button
-                          key={city}
-                          type="button"
-                          onClick={() => {
-                            setSelectedCity(city);
-                            setCityPickerOpen(false);
-                          }}
-                          className={`text-left text-xs px-2.5 py-1.5 rounded-lg font-medium transition ${
-                            selectedCity === city
-                              ? 'bg-rose-600 text-white font-bold'
-                              : 'hover:bg-slate-100 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          {city}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-rose-600 flex items-center justify-center">
+                <Ticket className="w-5 h-5 text-white" />
               </div>
-            )}
+              <div>
+                <span className="font-bold text-lg tracking-tight">Eventic</span>
+                <span className="ml-2 text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 uppercase font-semibold">
+                  {isAdmin ? 'Admin' : 'Member'}
+                </span>
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`text-xs px-3 py-1.5 rounded-full font-medium hidden md:inline-flex items-center gap-1.5 ${
-                darkMode ? 'bg-slate-900 text-slate-300' : 'bg-slate-100 text-slate-700'
-              }`}
+          {/* Real-Time Location Selector */}
+          <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5">
+            <MapPin className="w-4 h-4 text-rose-400" />
+            <select
+              aria-label="Select City"
+              value={selectedCity}
+              onChange={(e) => {
+                setSelectedCity(e.target.value);
+                setNewEvent((prev) => ({ ...prev, city: e.target.value }));
+              }}
+              className="bg-transparent text-xs font-semibold text-white focus:outline-none"
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              {user?.email} • <strong>{user?.role}</strong>
-            </span>
+              {FEATURED_CITIES.map((c) => (
+                <option key={c} value={c} className="bg-slate-900 text-white">
+                  {c}
+                </option>
+              ))}
+              {!FEATURED_CITIES.includes(selectedCity) && (
+                <option value={selectedCity} className="bg-slate-900 text-white">
+                  {selectedCity}
+                </option>
+              )}
+            </select>
             <button
               type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className={`p-2 rounded-xl border transition ${
-                darkMode
-                  ? 'bg-slate-900 border-slate-800 text-amber-400 hover:bg-slate-800'
-                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-              }`}
-              title="Toggle Dark/Light Theme"
+              onClick={detectCurrentLocation}
+              disabled={detectingLoc}
+              className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 font-medium"
+              title="Detect my current location"
             >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              <Navigation className="w-3 h-3" />
+              {detectingLoc ? 'Locating...' : 'Auto-Detect'}
             </button>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="hidden md:block text-right">
+              <p className="text-xs font-semibold text-white">{profile?.name || claims?.email}</p>
+              <p className="text-[11px] text-slate-400">{selectedCity} • INR (₹)</p>
+            </div>
             <button
               type="button"
               onClick={handleLogout}
-              className="text-slate-500 hover:text-rose-600 p-2 rounded-xl transition"
-              title="Logout"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-600 text-xs font-medium transition"
             >
-              <LogOut className="w-5 h-5" />
+              <LogOut className="w-3.5 h-3.5" />
+              Sign Out
             </button>
           </div>
         </div>
+
+        {/* Curated City Rail */}
+        <div className="max-w-[1440px] mx-auto mt-2.5 pt-2 border-t border-slate-800/70 flex items-center gap-2 overflow-x-auto pb-0.5">
+          <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold shrink-0 mr-1">
+            Popular Cities:
+          </span>
+          {FEATURED_CITIES.map((city) => (
+            <button
+              key={city}
+              type="button"
+              onClick={() => {
+                setSelectedCity(city);
+                setNewEvent((prev) => ({ ...prev, city }));
+              }}
+              className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 transition ${
+                selectedCity.toLowerCase() === city.toLowerCase()
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {city}
+            </button>
+          ))}
+        </div>
       </header>
 
-      {/* ==================== LEFT SIDEBAR + CONTENT WORKSPACE ==================== */}
-      <div className="max-w-7xl w-full mx-auto flex-1 flex gap-6 px-4 py-6">
-        <aside
-          className={`${
-            mobileSidebarOpen ? 'fixed inset-y-16 left-0 z-40 w-64 p-4 shadow-2xl' : 'hidden'
-          } lg:block lg:w-64 shrink-0`}
-        >
-          <div className={`rounded-2xl border p-4 space-y-6 sticky top-22 ${cardBg}`}>
-            {isAdmin ? (
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-500 px-3 mb-2">
-                  Admin Studio
-                </p>
-                <div className="space-y-1">
-                  {adminSidebarItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(item.id);
-                          setMobileSidebarOpen(false);
-                          if (item.id === 'notifications') {
-                            setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-                          } else {
-                            fetchAdminData();
-                          }
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition ${
-                          active
-                            ? 'bg-amber-500 text-slate-950 shadow-sm'
-                            : darkMode
-                            ? 'text-slate-300 hover:bg-slate-800'
-                            : 'text-slate-700 hover:bg-slate-100'
+      {/* Main Shell: Left Sidebar + Content Canvas */}
+      <div className="max-w-[1440px] w-full mx-auto flex-1 flex gap-6 px-4 py-6">
+        {sidebarOpen && (
+          <aside className="w-64 shrink-0 space-y-2">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-1 sticky top-28">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-2">
+                {isAdmin ? 'Admin Console' : 'Your Account'}
+              </p>
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                      active
+                        ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/20'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="w-4 h-4" />
+                      {item.label}
+                    </span>
+                    {item.badge ? (
+                      <span
+                        className={`text-[11px] px-2 py-0.5 rounded-full font-bold ${
+                          active ? 'bg-white/20 text-white' : 'bg-slate-800 text-rose-300'
                         }`}
                       >
-                        <span className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.badge > 0 && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500/20 text-rose-500">
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-2">
-                  My Account
-                </p>
-                <div className="space-y-1">
-                  {userSidebarItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(item.id);
-                          setMobileSidebarOpen(false);
-                          if (item.id === 'notifications') {
-                            setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-                          }
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition ${
-                          active
-                            ? 'bg-rose-600 text-white shadow-sm'
-                            : darkMode
-                            ? 'text-slate-300 hover:bg-slate-800'
-                            : 'text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.badge > 0 && (
-                          <span
-                            className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                              active ? 'bg-white/20 text-white' : 'bg-rose-500/15 text-rose-500'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* Main Content Workspace */}
-        <main className="flex-1 min-w-0">
-          {/* USER: EXPLORE EVENTS & FAVOURITES */}
-          {!isAdmin && (activeTab === 'events' || activeTab === 'favourites') && (
-            <div className="space-y-8">
-              {activeTab === 'events' && locationSuggestedEvents.length > 0 && (
-                <section className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-rose-600">
-                        Location-Wise Suggestions
+                        {item.badge}
                       </span>
-                      <h2 className="text-xl font-extrabold tracking-tight">
-                        Suggested Events in {selectedCity}
-                      </h2>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        <main className="flex-1 min-w-0 space-y-6">
+          {/* EVENTS CATALOG TAB */}
+          {activeTab === 'events' && (
+            <>
+              {/* Recommended in City Banner */}
+              <section className="bg-gradient-to-r from-rose-950/70 via-slate-900 to-slate-900 border border-rose-500/20 rounded-2xl p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-rose-400" />
+                    <h2 className="text-lg font-bold">
+                      {isAdmin ? `Your Published Events (${selectedCity})` : `Recommended in ${selectedCity}`}
+                    </h2>
+                  </div>
+                  <span className="text-xs text-slate-300 bg-slate-950/70 px-3 py-1 rounded-full border border-slate-800">
+                    {recommendedInCity.length} featured {isAdmin ? 'created events' : 'picks'} • ₹500 – ₹3,000
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {recommendedInCity.slice(0, 3).map((ev) => (
+                    <div
+                      key={`rec-${ev.id}`}
+                      className="bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden flex flex-col"
+                    >
+                      <div className="h-32 w-full bg-slate-900 overflow-hidden">
+                        <img
+                          src={getEventPoster(ev)}
+                          alt={ev.name}
+                          className="w-full h-full object-cover object-center"
+                        />
+                      </div>
+                      <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
+                        <div>
+                          <div className="flex items-center justify-between text-[11px] text-rose-300 font-semibold uppercase">
+                            <span>{ev.category}</span>
+                            <span>{ev.city || selectedCity}</span>
+                          </div>
+                          <h3 className="font-bold text-sm text-white mt-0.5 truncate">{ev.name}</h3>
+                          <p className="text-xs text-slate-400 truncate">{ev.venue}</p>
+                        </div>
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+                          <span className="text-sm font-bold text-emerald-400">{formatINR(ev.ticket_price)}</span>
+                          <span className="text-[11px] text-slate-400">{ev.seats_available} left</span>
+                        </div>
+                      </div>
                     </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Search, Date Range & Filter Bar */}
+              <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                  <div className="md:col-span-2 relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      value={keyword}
+                      onChange={(e) => setKeyword(e.target.value)}
+                      placeholder="Search concerts, tech, venues, codes..."
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    placeholder="Category (e.g. concert)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                  />
+                  <input
+                    type="text"
+                    value={venueFilter}
+                    onChange={(e) => setVenueFilter(e.target.value)}
+                    placeholder="Venue filter..."
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                  />
+                  <select
+                    value={`${sortBy}:${sortOrder}`}
+                    onChange={(e) => {
+                      const [sb, so] = e.target.value.split(':');
+                      setSortBy(sb);
+                      setSortOrder(so);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
+                  >
+                    <option value="date_time:asc">Date: Soonest First</option>
+                    <option value="ticket_price:asc">Price: Low to High</option>
+                    <option value="ticket_price:desc">Price: High to Low</option>
+                    <option value="seats_available:desc">Most Seats Available</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                      <span>From:</span>
+                      <input
+                        type="date"
+                        aria-label="Start Date"
+                        value={startDateFilter}
+                        onChange={(e) => setStartDateFilter(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                      <span>To:</span>
+                      <input
+                        type="date"
+                        aria-label="End Date"
+                        value={endDateFilter}
+                        onChange={(e) => setEndDateFilter(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={availableOnly}
+                        onChange={(e) => setAvailableOnly(e.target.checked)}
+                        className="rounded border-slate-700 bg-slate-950 text-rose-600"
+                      />
+                      Available seats only
+                    </label>
+                  </div>
+
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={detectUserLocation}
-                      className="text-xs font-bold text-rose-600 hover:underline inline-flex items-center gap-1"
+                      onClick={() => fetchEvents()}
+                      className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold"
                     >
-                      <Navigation className="w-3.5 h-3.5" />
-                      Refresh Location
+                      Apply Filters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKeyword('');
+                        setCategoryFilter('');
+                        setVenueFilter('');
+                        setStartDateFilter('');
+                        setEndDateFilter('');
+                        setAvailableOnly(false);
+                        setSortBy('date_time');
+                        setSortOrder('asc');
+                        fetchEvents(token, {
+                          keyword: '',
+                          category: '',
+                          venue: '',
+                          startDate: '',
+                          endDate: '',
+                          availableOnly: false,
+                          sortBy: 'date_time',
+                          sortOrder: 'asc',
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300"
+                    >
+                      Reset
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                    {locationSuggestedEvents.map((ev) => renderEventCard(ev, true))}
-                  </div>
-                </section>
-              )}
-
-              {activeTab === 'events' && (
-                <div className={`p-5 rounded-2xl shadow-sm border ${cardBg}`}>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3">
-                    <input
-                      type="text"
-                      placeholder="Search event name..."
-                      value={filters.name}
-                      onChange={(e) => setFilters({ ...filters, name: e.target.value })}
-                      className={`border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Venue..."
-                      value={filters.venue}
-                      onChange={(e) => setFilters({ ...filters, venue: e.target.value })}
-                      className={`border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                    <select
-                      value={filters.category}
-                      onChange={(e) => setFilters({ ...filters, category: e.target.value })}
-                      className={`border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    >
-                      <option value="">All Categories</option>
-                      <option value="concert">Concert</option>
-                      <option value="conference">Conference</option>
-                      <option value="sports">Sports</option>
-                      <option value="theatre">Theatre</option>
-                    </select>
-                    <input
-                      type="number"
-                      placeholder="Min Price (₹500)"
-                      value={filters.min_price}
-                      onChange={(e) => setFilters({ ...filters, min_price: e.target.value })}
-                      className={`border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                    <input
-                      type="number"
-                      placeholder="Max Price (₹3000)"
-                      value={filters.max_price}
-                      onChange={(e) => setFilters({ ...filters, max_price: e.target.value })}
-                      className={`border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => fetchEvents(true)}
-                        className="flex-1 bg-rose-600 hover:bg-rose-700 text-white rounded-xl px-3 py-2 text-sm font-semibold flex items-center justify-center gap-1"
-                      >
-                        <Search className="w-4 h-4" />
-                        Filter
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFilters({ name: '', venue: '', category: '', min_price: '', max_price: '' });
-                          fetchEvents(false);
-                        }}
-                        className="px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        Reset
-                      </button>
-                    </div>
-                  </div>
                 </div>
-              )}
-
-              <section className="space-y-4">
-                <h2 className="text-xl font-extrabold tracking-tight">
-                  {activeTab === 'favourites' ? 'Your Favourites' : 'All Upcoming Events'}
-                </h2>
-                {loading ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                    {[1, 2, 3].map((n) => (
-                      <div key={n} className={`h-80 rounded-2xl border animate-pulse ${cardBg}`} />
-                    ))}
-                  </div>
-                ) : displayedEvents.length === 0 ? (
-                  <div className={`rounded-2xl p-12 text-center border ${cardBg}`}>
-                    <p className="font-bold text-base mb-1">No events to display here</p>
-                    <p className="text-xs text-slate-400">
-                      {activeTab === 'favourites'
-                        ? 'Tap the heart icon on any event poster to add it to Your Favourites.'
-                        : 'Try resetting your filters to explore all upcoming events.'}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                    {displayedEvents.map((ev) => renderEventCard(ev, false))}
-                  </div>
-                )}
               </section>
-            </div>
-          )}
 
-          {/* PRIVATE PER-USER / PER-ADMIN NOTIFICATIONS */}
-          {activeTab === 'notifications' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-extrabold">
-                  {isAdmin ? 'Admin Notifications' : 'My Private Notifications'}
-                </h2>
-                <span className="text-xs font-mono text-slate-400">{user?.email}</span>
-              </div>
-              {notifications.map((n) => (
-                <div key={n.id} className={`rounded-2xl border p-4 flex items-start justify-between ${cardBg}`}>
-                  <div>
-                    <p className="font-bold text-sm">{n.title}</p>
-                    <p className="text-xs text-slate-400 mt-0.5">{n.body}</p>
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400">{n.time}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* USER: PROFILE */}
-          {!isAdmin && activeTab === 'profile' && (
-            <div className={`max-w-xl rounded-2xl border p-6 shadow-sm ${cardBg}`}>
-              <h2 className="text-xl font-extrabold mb-1">Your Profile</h2>
-              <p className="text-xs text-slate-400 mb-6">
-                Personalize your city recommendations and interest tags.
-              </p>
-              <form onSubmit={handleSaveProfile} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-400 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={profile.name}
-                    onChange={(e) => setProfile({ ...profile, name: e.target.value })}
-                    className={`w-full border rounded-xl px-3.5 py-2 text-sm ${inputBg}`}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-400 mb-1">Age</label>
-                    <input
-                      type="number"
-                      min="10"
-                      max="120"
-                      value={profile.age}
-                      onChange={(e) => setProfile({ ...profile, age: e.target.value })}
-                      className={`w-full border rounded-xl px-3.5 py-2 text-sm ${inputBg}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-400 mb-1">
-                      Contact Number
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="+91 98765 43210"
-                      value={profile.contact_no}
-                      onChange={(e) => setProfile({ ...profile, contact_no: e.target.value })}
-                      className={`w-full border rounded-xl px-3.5 py-2 text-sm ${inputBg}`}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-400 mb-1">Preferred City</label>
-                  <input
-                    type="text"
-                    value={profile.location}
-                    onChange={(e) => setProfile({ ...profile, location: e.target.value })}
-                    className={`w-full border rounded-xl px-3.5 py-2 text-sm ${inputBg}`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase text-slate-400 mb-1">Interests</label>
-                  <input
-                    type="text"
-                    placeholder="concerts, tech, sports, theatre"
-                    value={profile.interests}
-                    onChange={(e) => setProfile({ ...profile, interests: e.target.value })}
-                    className={`w-full border rounded-xl px-3.5 py-2 text-sm ${inputBg}`}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition"
-                >
-                  Save Profile
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* USER: BOOKING HISTORY */}
-          {!isAdmin && activeTab === 'bookings' && (
-            <div className="space-y-4">
-              <h2 className="text-xl font-extrabold">Your Booking History & M-Tickets</h2>
-              {bookings.length === 0 ? (
-                <div className={`rounded-2xl p-12 text-center border ${cardBg}`}>
-                  <p className="font-bold mb-1">No bookings yet</p>
-                  <p className="text-xs text-slate-400">Book an event to receive your digital M-Ticket pass.</p>
+              {/* Events Grid */}
+              {events.length === 0 ? (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-slate-400">
+                  No events match your current filters.
                 </div>
               ) : (
-                bookings.map((bk) => (
-                  <div
-                    key={bk.id}
-                    className={`rounded-2xl p-5 border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${cardBg}`}
-                  >
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                  {events.map((ev) => {
+                    const isSoldOut = ev.seats_available <= 0;
+                    const isFav = wishlistIds.includes(ev.id);
+                    return (
+                      <div
+                        key={ev.id}
+                        className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-slate-700 transition"
+                      >
+                        <div>
+                          <div className="relative h-44 w-full bg-slate-950 overflow-hidden">
+                            <img
+                              src={getEventPoster(ev)}
+                              alt={ev.name}
+                              className="w-full h-full object-cover object-center"
+                            />
+                            <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-slate-950/85 backdrop-blur text-[11px] font-semibold uppercase text-rose-300 border border-slate-800">
+                              {ev.category}
+                            </span>
+                            {!isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleWishlist(ev.id)}
+                                className={`absolute top-3 right-3 p-2 rounded-full backdrop-blur border transition ${
+                                  isFav
+                                    ? 'bg-rose-600 border-rose-500 text-white'
+                                    : 'bg-slate-950/75 border-slate-700 text-slate-300 hover:text-white'
+                                }`}
+                                title="Save to Favourites"
+                              >
+                                <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="p-4 space-y-2">
+                            <div className="flex items-center justify-between text-xs text-slate-400">
+                              <span className="font-mono text-[11px] text-slate-500">{ev.event_code}</span>
+                              <span
+                                className={`font-semibold ${
+                                  isSoldOut ? 'text-red-400' : 'text-emerald-400'
+                                }`}
+                              >
+                                {isSoldOut ? 'Sold Out' : `${ev.seats_available} seats left`}
+                              </span>
+                            </div>
+
+                            <h3 className="text-lg font-bold text-white leading-snug">{ev.name}</h3>
+
+                            <div className="space-y-1 text-xs text-slate-400">
+                              <p className="flex items-center gap-1.5">
+                                <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                <span>
+                                  {ev.venue} • {ev.city || selectedCity}
+                                </span>
+                              </p>
+                              <p className="flex items-center gap-1.5">
+                                <Calendar className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                <span>{new Date(ev.date_time).toLocaleString()}</span>
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-4 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-[11px] text-slate-400">Ticket Price</p>
+                            <p className="text-lg font-bold text-white">{formatINR(ev.ticket_price)}</p>
+                          </div>
+
+                          {isAdmin ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditEventModal(ev)}
+                                className="flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('admin')}
+                                className="px-3 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-xs font-semibold text-rose-300"
+                              >
+                                Studio
+                              </button>
+                            </div>
+                          ) : isSoldOut ? (
+                            <button
+                              type="button"
+                              onClick={() => handleJoinWaitlist(ev.id)}
+                              disabled={loading}
+                              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white"
+                            >
+                              Join Waitlist
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min="1"
+                                max={ev.seats_available}
+                                value={ticketCounts[ev.id] || 1}
+                                onChange={(e) =>
+                                  setTicketCounts((prev) => ({
+                                    ...prev,
+                                    [ev.id]: Math.max(1, Number(e.target.value)),
+                                  }))
+                                }
+                                className="w-14 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-center"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => openCheckoutWithHold(ev)}
+                                disabled={loading}
+                                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white"
+                              >
+                                Book
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ADMIN STUDIO TAB */}
+          {activeTab === 'admin' && isAdmin && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Create Event Form */}
+                <form
+                  onSubmit={handleCreateEvent}
+                  className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
+                >
+                  <div className="flex items-center gap-2">
+                    <Plus className="w-5 h-5 text-rose-400" />
+                    <h2 className="text-lg font-bold">Create New Event</h2>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span
-                          className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                            bk.status === 'confirmed'
-                              ? 'bg-emerald-500/15 text-emerald-500'
-                              : 'bg-rose-500/15 text-rose-500'
+                      <label className="block text-xs text-slate-400 mb-1">Event Code</label>
+                      <input
+                        type="text"
+                        required
+                        value={newEvent.event_code}
+                        onChange={(e) => setNewEvent({ ...newEvent, event_code: e.target.value })}
+                        placeholder="EVT-PUNE-101"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Category</label>
+                      <select
+                        value={newEvent.category}
+                        onChange={(e) => setNewEvent({ ...newEvent, category: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                      >
+                        <option value="concert">Concert</option>
+                        <option value="conference">Conference</option>
+                        <option value="sports">Sports</option>
+                        <option value="theatre">Theatre</option>
+                        <option value="workshop">Workshop</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Event Name</label>
+                    <input
+                      type="text"
+                      required
+                      value={newEvent.name}
+                      onChange={(e) => setNewEvent({ ...newEvent, name: e.target.value })}
+                      placeholder="Pune Indie Live Night"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Venue</label>
+                      <input
+                        type="text"
+                        required
+                        value={newEvent.venue}
+                        onChange={(e) => setNewEvent({ ...newEvent, venue: e.target.value })}
+                        placeholder="Liberty Square Arena"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">City</label>
+                      <input
+                        type="text"
+                        required
+                        value={newEvent.city}
+                        onChange={(e) => setNewEvent({ ...newEvent, city: e.target.value })}
+                        placeholder="Pune"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Date &amp; Time</label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={newEvent.date_time}
+                        onChange={(e) => setNewEvent({ ...newEvent, date_time: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Price (₹500–₹3000)</label>
+                      <input
+                        type="number"
+                        min="500"
+                        max="3000"
+                        step="1"
+                        required
+                        value={newEvent.ticket_price}
+                        onChange={(e) => setNewEvent({ ...newEvent, ticket_price: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Total Seats</label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={newEvent.seats_available}
+                        onChange={(e) => setNewEvent({ ...newEvent, seats_available: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Poster Upload or Link */}
+                  <div className="space-y-2 bg-slate-950/70 p-3.5 rounded-xl border border-slate-800">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-300">Event Poster</span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setImageInputMode('upload')}
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium ${
+                            imageInputMode === 'upload'
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-slate-800 text-slate-300'
                           }`}
                         >
-                          {bk.status.toUpperCase()}
-                        </span>
-                        <span className="text-xs font-mono text-slate-400">M-TICKET #{bk.id}</span>
+                          <Upload className="w-3 h-3" />
+                          Device Upload
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setImageInputMode('link')}
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium ${
+                            imageInputMode === 'link'
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          <Link2 className="w-3 h-3" />
+                          Image Link
+                        </button>
                       </div>
-                      <h3 className="font-bold text-lg">{bk.event?.name || `Event #${bk.event_id}`}</h3>
-                      <p className="text-xs text-slate-400">
-                        {bk.tickets} ticket(s) • Paid <strong>₹{bk.total_price}</strong> •{' '}
-                        {new Date(bk.booked_at).toLocaleString()}
-                      </p>
-                    </div>
-                    {bk.status === 'confirmed' && (
-                      <button
-                        type="button"
-                        disabled={actionId === `cancel-${bk.id}`}
-                        onClick={() => handleCancelBooking(bk.id)}
-                        className="px-4 py-2 rounded-xl border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 text-xs font-bold"
-                      >
-                        Cancel Booking
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {/* USER: SETTINGS */}
-          {!isAdmin && activeTab === 'settings' && (
-            <div className={`max-w-xl rounded-2xl border p-6 space-y-5 ${cardBg}`}>
-              <h2 className="text-xl font-extrabold">Settings & Preferences</h2>
-              <div className="flex items-center justify-between py-2 border-b border-slate-200/20">
-                <div>
-                  <p className="font-bold text-sm">Dark Mode Appearance</p>
-                  <p className="text-xs text-slate-400">Switch between high-contrast dark & daylight UI</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDarkMode((d) => !d)}
-                  className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold"
-                >
-                  {darkMode ? 'Switch to Light' : 'Switch to Dark'}
-                </button>
-              </div>
-              <div className="flex items-center justify-between py-2">
-                <div>
-                  <p className="font-bold text-sm">Default Discovery City</p>
-                  <p className="text-xs text-slate-400">Currently set to {selectedCity}</p>
-                </div>
-                <select
-                  value={selectedCity}
-                  onChange={(e) => setSelectedCity(e.target.value)}
-                  className={`border rounded-xl px-3 py-1.5 text-xs font-bold ${inputBg}`}
-                >
-                  {CITIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-
-          {/* USER: HELP & FAQS */}
-          {!isAdmin && activeTab === 'help' && (
-            <div className="max-w-2xl space-y-3">
-              <h2 className="text-xl font-extrabold mb-2">Help & Frequently Asked Questions</h2>
-              {FAQS.map((item, idx) => (
-                <div key={item.q} className={`rounded-2xl border p-4 ${cardBg}`}>
-                  <button
-                    type="button"
-                    onClick={() => setOpenFaqIdx(openFaqIdx === idx ? -1 : idx)}
-                    className="w-full text-left font-bold text-sm flex items-center justify-between"
-                  >
-                    <span>{item.q}</span>
-                    <span className="text-rose-500 text-lg leading-none">
-                      {openFaqIdx === idx ? '−' : '+'}
-                    </span>
-                  </button>
-                  {openFaqIdx === idx && (
-                    <p className="text-xs text-slate-400 mt-2.5 leading-relaxed">{item.a}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* ADMIN STUDIO: MY CREATED EVENTS & IMAGE UPLOAD */}
-          {activeTab === 'admin' && isAdmin && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className={`p-6 rounded-2xl border shadow-sm h-fit ${cardBg}`}>
-                <h2 className="font-bold text-lg mb-4 flex items-center gap-2">
-                  <ImageIcon className="w-5 h-5 text-rose-500" />
-                  Create Event & Poster
-                </h2>
-                <form onSubmit={handleCreateEvent} className="space-y-3">
-                  <input
-                    required
-                    placeholder="Event Code (e.g. EVT-301)"
-                    value={newEvent.event_code}
-                    onChange={(e) => setNewEvent({ ...newEvent, event_code: e.target.value })}
-                    className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                  />
-                  <input
-                    required
-                    placeholder="Event Name"
-                    value={newEvent.name}
-                    onChange={(e) => setNewEvent({ ...newEvent, name: e.target.value })}
-                    className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      required
-                      placeholder="Venue"
-                      value={newEvent.venue}
-                      onChange={(e) => setNewEvent({ ...newEvent, venue: e.target.value })}
-                      className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                    <input
-                      required
-                      placeholder="City (e.g. Pune)"
-                      value={newEvent.city}
-                      onChange={(e) => setNewEvent({ ...newEvent, city: e.target.value })}
-                      className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                  </div>
-                  <select
-                    value={newEvent.category}
-                    onChange={(e) =>
-                      setNewEvent({
-                        ...newEvent,
-                        category: e.target.value,
-                        image_url: DEFAULT_POSTERS[e.target.value] || newEvent.image_url,
-                      })
-                    }
-                    className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                  >
-                    <option value="concert">Concert</option>
-                    <option value="conference">Conference</option>
-                    <option value="sports">Sports</option>
-                    <option value="theatre">Theatre</option>
-                  </select>
-
-                  <div className="space-y-2 pt-1">
-                    <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-                      <button
-                        type="button"
-                        onClick={() => setImageInputMode('upload')}
-                        className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition ${
-                          imageInputMode === 'upload' ? 'bg-rose-600 text-white' : 'text-slate-500'
-                        }`}
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        Device Upload
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setImageInputMode('url')}
-                        className={`py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition ${
-                          imageInputMode === 'url' ? 'bg-rose-600 text-white' : 'text-slate-500'
-                        }`}
-                      >
-                        <Link2 className="w-3.5 h-3.5" />
-                        Image Link
-                      </button>
                     </div>
 
                     {imageInputMode === 'upload' ? (
-                      <label
-                        className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl p-3 cursor-pointer text-xs text-center transition ${
-                          darkMode
-                            ? 'border-slate-700 hover:border-rose-500'
-                            : 'border-slate-300 hover:border-rose-500'
-                        }`}
-                      >
-                        <Upload className="w-4 h-4 text-rose-500 mb-1" />
-                        <span className="font-semibold">Choose image from device</span>
-                        <span className="text-[11px] text-slate-400">Any dimension auto-adjusts cleanly</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleImageFileChange}
-                          className="hidden"
-                        />
-                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleFileUpload(e, 'create')}
+                        className="block w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-rose-600 file:text-white hover:file:bg-rose-500"
+                      />
                     ) : (
                       <input
-                        placeholder="Paste image URL (https://...)"
+                        type="url"
                         value={newEvent.image_url}
                         onChange={(e) => setNewEvent({ ...newEvent, image_url: e.target.value })}
-                        className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
+                        placeholder="https://example.com/poster.jpg"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
                       />
+                    )}
+
+                    {newEvent.image_url && (
+                      <div className="h-28 w-full rounded-lg overflow-hidden bg-slate-900 border border-slate-800">
+                        <img
+                          src={newEvent.image_url}
+                          alt="Poster preview"
+                          className="w-full h-full object-cover object-center"
+                        />
+                      </div>
                     )}
                   </div>
 
-                  <input
-                    required
-                    type="datetime-local"
-                    value={newEvent.date_time}
-                    onChange={(e) => setNewEvent({ ...newEvent, date_time: e.target.value })}
-                    className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      required
-                      type="number"
-                      step="1"
-                      min="500"
-                      max="3000"
-                      placeholder="Price (₹500–₹3000)"
-                      value={newEvent.ticket_price}
-                      onChange={(e) => setNewEvent({ ...newEvent, ticket_price: e.target.value })}
-                      className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                    <input
-                      required
-                      type="number"
-                      min="1"
-                      placeholder="Seats"
-                      value={newEvent.seats_available}
-                      onChange={(e) => setNewEvent({ ...newEvent, seats_available: e.target.value })}
-                      className={`w-full border rounded-xl px-3 py-2 text-sm ${inputBg}`}
-                    />
-                  </div>
                   <button
                     type="submit"
-                    className="w-full bg-rose-600 hover:bg-rose-700 text-white font-semibold py-2.5 rounded-xl text-sm"
+                    disabled={loading}
+                    className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 font-semibold text-sm transition"
                   >
-                    Publish Event
+                    {loading ? 'Publishing...' : 'Publish Event'}
                   </button>
                 </form>
-              </div>
 
-              <div className="lg:col-span-2 space-y-3">
-                <h2 className="font-bold text-lg mb-2">Events Created By You ({events.length})</h2>
-                {events.length === 0 ? (
-                  <div className={`p-8 rounded-2xl border text-center text-sm text-slate-400 ${cardBg}`}>
-                    No events created by your admin account yet. Publish one from the form on the left.
+                {/* Analytics & Insights Panel */}
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5">
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-rose-400" />
+                    <h2 className="text-lg font-bold">Analytics &amp; Insights</h2>
                   </div>
-                ) : (
-                  events.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className={`p-4 rounded-2xl border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${cardBg}`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={ev.image_url || DEFAULT_POSTERS[ev.category] || DEFAULT_POSTERS.concert}
-                          alt={ev.name}
-                          className="w-16 h-12 rounded-xl object-cover object-center shrink-0"
-                        />
-                        <div>
-                          <span className="text-[11px] font-mono text-slate-400">
-                            {ev.event_code} • {ev.city}
-                          </span>
-                          <h3 className="font-bold text-sm">{ev.name}</h3>
-                          <p className="text-xs text-slate-400">
-                            ₹{ev.ticket_price} • <strong>{ev.seats_available}</strong> seats left
-                          </p>
-                        </div>
-                      </div>
 
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min="1"
-                          value={seatTopUps[ev.id] || 10}
-                          onChange={(e) => setSeatTopUps({ ...seatTopUps, [ev.id]: e.target.value })}
-                          className={`w-16 border rounded-xl px-2 py-1.5 text-sm text-center ${inputBg}`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleAddSeats(ev.id)}
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1"
-                        >
-                          <PlusCircle className="w-3.5 h-3.5" />
-                          Add Seats
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteEvent(ev.id)}
-                          className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-xl"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ADMIN: VISUAL ANALYTICS & INSIGHTS */}
-          {activeTab === 'analytics' && isAdmin && (
-            <div className="space-y-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-extrabold flex items-center gap-2">
-                  <BarChart3 className="w-5 h-5 text-rose-500" />
-                  Booking Insights & Revenue Analytics
-                </h2>
-                <button
-                  type="button"
-                  onClick={fetchAdminData}
-                  className="text-xs bg-rose-500/15 text-rose-500 font-bold px-3.5 py-2 rounded-xl"
-                >
-                  Refresh Insights
-                </button>
-              </div>
-
-              {analytics && (
-                <>
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className={`p-5 rounded-2xl border ${cardBg}`}>
-                      <p className="text-xs uppercase text-slate-400 font-bold">Total Revenue</p>
-                      <p className="text-2xl font-extrabold text-emerald-500 mt-1">
-                        ₹{analytics.total_revenue}
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
+                      <p className="text-[11px] text-slate-400">Confirmed Revenue</p>
+                      <p className="text-xl font-bold text-emerald-400 mt-1">
+                        {formatINR(analyticsData?.total_revenue || 0)}
                       </p>
                     </div>
-                    <div className={`p-5 rounded-2xl border ${cardBg}`}>
-                      <p className="text-xs uppercase text-slate-400 font-bold">Tickets Sold</p>
-                      <p className="text-2xl font-extrabold mt-1">{analytics.total_tickets_sold}</p>
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
+                      <p className="text-[11px] text-slate-400">Tickets Sold</p>
+                      <p className="text-xl font-bold text-white mt-1">
+                        {analyticsData?.total_tickets_sold || 0}
+                      </p>
                     </div>
-                    <div className={`p-5 rounded-2xl border ${cardBg}`}>
-                      <p className="text-xs uppercase text-slate-400 font-bold">Active Holds</p>
-                      <p className="text-2xl font-extrabold text-amber-500 mt-1">{analytics.active_holds}</p>
-                    </div>
-                    <div className={`p-5 rounded-2xl border ${cardBg}`}>
-                      <p className="text-xs uppercase text-slate-400 font-bold">Waitlist Queue</p>
-                      <p className="text-2xl font-extrabold text-purple-500 mt-1">
-                        {analytics.waitlist_waiting}
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
+                      <p className="text-[11px] text-slate-400">Active Bookings</p>
+                      <p className="text-xl font-bold text-rose-400 mt-1">
+                        {analyticsData?.confirmed_bookings_count || 0}
                       </p>
                     </div>
                   </div>
 
-                  <div className={`p-6 rounded-2xl border space-y-4 ${cardBg}`}>
-                    <h3 className="font-bold text-base">Revenue & Tickets by Category</h3>
-                    {analytics.by_category.length === 0 ? (
-                      <p className="text-xs text-slate-400">No confirmed bookings yet to chart.</p>
-                    ) : (
-                      analytics.by_category.map((cat) => {
-                        const maxRev = Math.max(...analytics.by_category.map((c) => c.revenue), 1);
-                        const pct = Math.max(8, Math.round((cat.revenue / maxRev) * 100));
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Revenue by Category
+                    </p>
+                    {analyticsData?.by_category && Object.keys(analyticsData.by_category).length > 0 ? (
+                      Object.entries(analyticsData.by_category).map(([cat, stats]) => {
+                        const maxRev = Math.max(
+                          ...Object.values(analyticsData.by_category).map((s) => Number(s.revenue || 0)),
+                          1
+                        );
+                        const pct = Math.min(100, Math.round((Number(stats.revenue || 0) / maxRev) * 100));
                         return (
-                          <div key={cat.category} className="space-y-1.5">
-                            <div className="flex justify-between text-xs font-bold">
-                              <span className="capitalize">{cat.category}</span>
-                              <span>
-                                ₹{cat.revenue} ({cat.tickets} tickets)
+                          <div key={cat} className="space-y-1">
+                            <div className="flex justify-between text-xs">
+                              <span className="capitalize font-medium text-slate-200">{cat}</span>
+                              <span className="text-emerald-400 font-semibold">
+                                {formatINR(stats.revenue)} ({stats.tickets} tickets)
                               </span>
                             </div>
-                            <div className="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                            <div className="h-2 w-full bg-slate-950 rounded-full overflow-hidden">
                               <div
-                                className="h-full rounded-full bg-gradient-to-r from-rose-500 to-indigo-500"
-                                style={{ width: `${pct}%` }}
+                                className="h-full bg-rose-500 rounded-full"
+                                style={{ width: `${Math.max(pct, 6)}%` }}
                               />
                             </div>
                           </div>
                         );
                       })
+                    ) : (
+                      <p className="text-xs text-slate-500">Bookings will populate category bars here.</p>
                     )}
                   </div>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* ADMIN: REGISTERED USERS DIRECTORY */}
-          {activeTab === 'users_dir' && isAdmin && (
-            <div className="space-y-4">
-              <h2 className="text-xl font-extrabold">Registered Users Directory ({adminUsers.length})</h2>
-              <div className={`rounded-2xl border overflow-x-auto shadow-sm ${cardBg}`}>
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200/20 uppercase text-slate-400">
-                    <tr>
-                      <th className="px-4 py-3">Name</th>
-                      <th className="px-4 py-3">Email</th>
-                      <th className="px-4 py-3">Age</th>
-                      <th className="px-4 py-3">Contact</th>
-                      <th className="px-4 py-3">Location</th>
-                      <th className="px-4 py-3">Interests</th>
-                      <th className="px-4 py-3">Bookings</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/10">
-                    {adminUsers.map((u) => (
-                      <tr key={u.id}>
-                        <td className="px-4 py-3 font-bold">{u.name}</td>
-                        <td className="px-4 py-3">{u.email}</td>
-                        <td className="px-4 py-3">{u.age ?? '—'}</td>
-                        <td className="px-4 py-3">{u.contact_no || '—'}</td>
-                        <td className="px-4 py-3">{u.location || 'Pune'}</td>
-                        <td className="px-4 py-3">{u.interests || '—'}</td>
-                        <td className="px-4 py-3 font-bold text-emerald-500">{u.bookings_count}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* ADMIN: AUDIT LOGS */}
-          {activeTab === 'audit' && isAdmin && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-extrabold">Immutable Domain Audit Trail</h2>
-                <button
-                  type="button"
-                  onClick={fetchAdminData}
-                  className="text-xs bg-rose-500/15 text-rose-500 font-bold px-3.5 py-2 rounded-xl"
-                >
-                  Refresh Logs
-                </button>
-              </div>
-              {auditLogs.length === 0 ? (
-                <div className={`rounded-2xl p-10 text-center border text-slate-400 ${cardBg}`}>
-                  No audit logs recorded yet.
                 </div>
-              ) : (
-                <div className={`rounded-2xl border overflow-x-auto shadow-sm ${cardBg}`}>
+              </div>
+
+              {/* Admin Manage Own Events Table/Cards */}
+              <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                <h3 className="text-base font-bold">Manage Your Events</h3>
+                <div className="space-y-3">
+                  {events.map((ev) => (
+                    <div
+                      key={`manage-${ev.id}`}
+                      className="flex flex-wrap items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3.5"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={getEventPoster(ev)}
+                          alt={ev.name}
+                          className="w-14 h-14 rounded-lg object-cover object-center shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm text-white truncate">{ev.name}</p>
+                          <p className="text-xs text-slate-400">
+                            {ev.event_code} • {ev.city || 'Pune'} • {formatINR(ev.ticket_price)} •{' '}
+                            <span className="text-emerald-400 font-semibold">{ev.seats_available} seats</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditEventModal(ev)}
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Edit Event
+                        </button>
+                        <input
+                          type="number"
+                          min="1"
+                          value={seatTopUps[ev.id] || 10}
+                          onChange={(e) =>
+                            setSeatTopUps((prev) => ({
+                              ...prev,
+                              [ev.id]: Math.max(1, Number(e.target.value)),
+                            }))
+                          }
+                          className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-center"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleAddSeats(ev.id)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold"
+                        >
+                          + Seats
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteEvent(ev.id)}
+                          className="p-2 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white transition"
+                          title="Delete Event"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Registered Users Directory */}
+              <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Users className="w-5 h-5 text-rose-400" />
+                  <h3 className="text-base font-bold">Registered Users &amp; Activity</h3>
+                </div>
+                <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-200/20 uppercase text-slate-400">
-                      <tr>
-                        <th className="px-4 py-3">Action</th>
-                        <th className="px-4 py-3">Details</th>
-                        <th className="px-4 py-3">Actor / Event</th>
-                        <th className="px-4 py-3">Timestamp</th>
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400">
+                        <th className="py-2 pr-3">Name</th>
+                        <th className="py-2 pr-3">Email</th>
+                        <th className="py-2 pr-3">Age</th>
+                        <th className="py-2 pr-3">Contact</th>
+                        <th className="py-2 pr-3">City</th>
+                        <th className="py-2 pr-3">Interests</th>
+                        <th className="py-2">Bookings</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200/10">
-                      {auditLogs.map((log) => (
-                        <tr key={log.id}>
-                          <td className="px-4 py-3 font-mono font-bold text-rose-500">{log.action}</td>
-                          <td className="px-4 py-3">{log.details}</td>
-                          <td className="px-4 py-3 text-slate-400">
-                            User #{log.actor_user_id} • Event #{log.event_id}
-                          </td>
-                          <td className="px-4 py-3 text-slate-400">
-                            {new Date(log.created_at).toLocaleString()}
-                          </td>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {adminUsers.map((u) => (
+                        <tr key={u.id}>
+                          <td className="py-2.5 pr-3 font-semibold text-white">{u.name}</td>
+                          <td className="py-2.5 pr-3 text-slate-300">{u.email}</td>
+                          <td className="py-2.5 pr-3 text-slate-400">{u.age || '—'}</td>
+                          <td className="py-2.5 pr-3 text-slate-400">{u.contact_no || '—'}</td>
+                          <td className="py-2.5 pr-3 text-slate-300">{u.location || 'Pune'}</td>
+                          <td className="py-2.5 pr-3 text-slate-400">{u.interests || '—'}</td>
+                          <td className="py-2.5 font-bold text-rose-400">{u.bookings_count ?? 0}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              )}
+              </section>
+
+              {/* Immutable Audit Logs */}
+              <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-3">
+                <h3 className="text-base font-bold">Audit Log Trail</h3>
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {auditLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="flex items-center justify-between text-xs bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5"
+                    >
+                      <div>
+                        <span className="font-mono text-rose-400 font-semibold mr-2">{log.action}</span>
+                        <span className="text-slate-200">{log.details}</span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 shrink-0 ml-2">
+                        {new Date(log.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
             </div>
+          )}
+
+          {/* PRIVATE USER/ADMIN NOTIFICATIONS TAB */}
+          {activeTab === 'notifications' && (
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Bell className="w-5 h-5 text-rose-400" />
+                  <h2 className="text-lg font-bold">Private Notifications</h2>
+                </div>
+                {notifications.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifications([]);
+                      if (notificationsKey) localStorage.removeItem(notificationsKey);
+                    }}
+                    className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  >
+                    Clear All
+                  </button>
+                )}
+              </div>
+
+              {notifications.length === 0 ? (
+                <p className="text-sm text-slate-400">No private notifications for this account yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-start justify-between gap-3"
+                    >
+                      <div>
+                        <p className="text-sm font-bold text-white">{n.title}</p>
+                        <p className="text-xs text-slate-400 mt-0.5">{n.body}</p>
+                      </div>
+                      <span className="text-[11px] text-slate-500 shrink-0">{n.time}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* PROFILE TAB */}
+          {activeTab === 'profile' && (
+            <form
+              onSubmit={handleSaveProfile}
+              className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-2xl space-y-4"
+            >
+              <h2 className="text-lg font-bold">{isAdmin ? 'Admin Profile' : 'Your Profile'}</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    value={profileForm.name}
+                    onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Age</label>
+                  <input
+                    type="number"
+                    value={profileForm.age}
+                    onChange={(e) => setProfileForm({ ...profileForm, age: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Contact Number</label>
+                  <input
+                    type="text"
+                    value={profileForm.contact_no}
+                    onChange={(e) => setProfileForm({ ...profileForm, contact_no: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Preferred City</label>
+                  <input
+                    type="text"
+                    value={profileForm.location}
+                    onChange={(e) => setProfileForm({ ...profileForm, location: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Interests</label>
+                <input
+                  type="text"
+                  value={profileForm.interests}
+                  onChange={(e) => setProfileForm({ ...profileForm, interests: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold"
+              >
+                Save Changes
+              </button>
+            </form>
+          )}
+
+          {/* BOOKING HISTORY TAB */}
+          {activeTab === 'bookings' && !isAdmin && (
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <h2 className="text-lg font-bold">Your Booking History</h2>
+              {bookings.length === 0 ? (
+                <p className="text-sm text-slate-400">You have no bookings yet.</p>
+              ) : (
+                <div className="space-y-3">
+                  {bookings.map((b) => {
+                    const ev = eventMap[b.event_id];
+                    return (
+                      <div
+                        key={b.id}
+                        className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-white">
+                              {ev ? ev.name : `Event #${b.event_id}`}
+                            </span>
+                            <span
+                              className={`text-[11px] px-2 py-0.5 rounded-full font-semibold uppercase ${
+                                b.status === 'confirmed'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {b.status}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 mt-1">
+                            Booking #{b.id} • {b.tickets} ticket(s) • Total:{' '}
+                            <span className="text-emerald-400 font-semibold">{formatINR(b.total_price)}</span>
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {b.status === 'confirmed' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTicketModal({ booking: b, event: ev })}
+                                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold"
+                              >
+                                View M-Ticket
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCancelBooking(b.id)}
+                                className="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white text-xs font-semibold transition"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* FAVOURITES TAB */}
+          {activeTab === 'favourites' && !isAdmin && (
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+              <h2 className="text-lg font-bold">Your Favourites</h2>
+              {favouriteEvents.length === 0 ? (
+                <p className="text-sm text-slate-400">Tap the heart icon on any event to save it here.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {favouriteEvents.map((ev) => (
+                    <div
+                      key={`fav-${ev.id}`}
+                      className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <p className="font-bold text-white">{ev.name}</p>
+                        <p className="text-xs text-slate-400">
+                          {ev.venue} • {formatINR(ev.ticket_price)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleWishlist(ev.id)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* SETTINGS & HELP TABS */}
+          {activeTab === 'settings' && (
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-xl space-y-3">
+              <h2 className="text-lg font-bold">Settings</h2>
+              <p className="text-sm text-slate-300">
+                Default Currency: <span className="font-bold text-emerald-400">Indian Rupee (₹)</span>
+              </p>
+              <p className="text-sm text-slate-300">
+                Active City: <span className="font-bold text-white">{selectedCity}</span>
+              </p>
+              <p className="text-xs text-slate-400">
+                Seat holds automatically release back into the available pool if checkout is cancelled.
+              </p>
+            </section>
+          )}
+
+          {activeTab === 'help' && (
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-2xl space-y-3">
+              <h2 className="text-lg font-bold">Help &amp; FAQs</h2>
+              <div className="space-y-2 text-sm text-slate-300">
+                <p>
+                  <strong className="text-white">How does seat hold &amp; checkout work?</strong> Clicking Book
+                  reserves your seats temporarily while you complete payment; closing or cancelling releases those
+                  seats immediately.
+                </p>
+                <p>
+                  <strong className="text-white">When can I cancel a booking?</strong> You can cancel your own
+                  confirmed booking before the event starts to restore seats to the pool.
+                </p>
+              </div>
+            </section>
           )}
         </main>
       </div>
+
+      {/* EDIT EVENT MODAL (ADMIN) */}
+      {editingEvent && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEditedEvent}
+            className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">Edit Event</h3>
+              <button
+                type="button"
+                onClick={() => setEditingEvent(null)}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Event Code</label>
+                <input
+                  type="text"
+                  required
+                  value={editingEvent.event_code}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, event_code: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Category</label>
+                <input
+                  type="text"
+                  required
+                  value={editingEvent.category}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, category: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Event Name</label>
+              <input
+                type="text"
+                required
+                value={editingEvent.name}
+                onChange={(e) => setEditingEvent({ ...editingEvent, name: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Venue</label>
+                <input
+                  type="text"
+                  required
+                  value={editingEvent.venue}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, venue: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">City</label>
+                <input
+                  type="text"
+                  required
+                  value={editingEvent.city}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, city: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Date &amp; Time</label>
+                <input
+                  type="datetime-local"
+                  value={editingEvent.date_time}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, date_time: e.target.value })}
+                  className="w-full px-2 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Price (₹)</label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={editingEvent.ticket_price}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, ticket_price: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Seats Left</label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={editingEvent.seats_available}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, seats_available: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-300">Poster Image</span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditImageMode('upload')}
+                    className={`px-2.5 py-1 rounded-lg text-xs ${
+                      editImageMode === 'upload' ? 'bg-rose-600 text-white' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    Upload
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditImageMode('link')}
+                    className={`px-2.5 py-1 rounded-lg text-xs ${
+                      editImageMode === 'link' ? 'bg-rose-600 text-white' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    Link
+                  </button>
+                </div>
+              </div>
+              {editImageMode === 'upload' ? (
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleFileUpload(e, 'edit')}
+                  className="block w-full text-xs text-slate-300"
+                />
+              ) : (
+                <input
+                  type="url"
+                  value={editingEvent.image_url}
+                  onChange={(e) => setEditingEvent({ ...editingEvent, image_url: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                />
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingEvent(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* INSTANT CHECKOUT & INVOICE MODAL */}
+      {checkoutModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-rose-400" />
+                <h3 className="text-lg font-bold">Instant Checkout &amp; Invoice</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmCancelPrompt(true)}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Event</span>
+                <span className="font-semibold text-white">{checkoutModal.event.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Hold ID &amp; Expiry</span>
+                <span className="text-rose-300 flex items-center gap-1">
+                  <Clock className="w-3 h-3" /> #{checkoutModal.hold.id}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Ticket Rate × Qty</span>
+                <span className="text-slate-200">
+                  {formatINR(checkoutModal.unitPrice)} × {checkoutModal.qty}
+                </span>
+              </div>
+              <div className="pt-2 border-t border-slate-800 flex justify-between text-sm font-bold">
+                <span className="text-white">Total Payable</span>
+                <span className="text-emerald-400">{formatINR(checkoutModal.total)}</span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Payment Method</label>
+              <select
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm"
+              >
+                <option value="UPI / GPay / PhonePe">UPI / GPay / PhonePe</option>
+                <option value="Debit / Credit Card">Debit / Credit Card</option>
+                <option value="NetBanking">NetBanking</option>
+              </select>
+            </div>
+
+            {confirmCancelPrompt ? (
+              <div className="bg-red-950/60 border border-red-500/40 rounded-xl p-3.5 space-y-3">
+                <p className="text-xs font-semibold text-red-200">
+                  Are you cancelling? Your {checkoutModal.qty} held seat(s) will be released immediately.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancelPrompt(false)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-medium"
+                  >
+                    Keep Paying
+                  </button>
+                  <button
+                    type="button"
+                    onClick={releaseHoldAndCloseCheckout}
+                    disabled={processingPayment}
+                    className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white"
+                  >
+                    Yes, Release Seats
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmCancelPrompt(true)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300"
+                >
+                  Cancel Checkout
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmCheckoutPayment}
+                  disabled={processingPayment}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white flex items-center justify-center gap-1.5"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  {processingPayment
+                    ? 'Processing...'
+                    : `Pay ${formatINR(checkoutModal.total)} & Confirm Tickets`}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* M-TICKET MODAL */}
+      {selectedTicketModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">Confirmed M-Ticket</h3>
+              <button
+                type="button"
+                onClick={() => setSelectedTicketModal(null)}
+                className="p-1.5 rounded-lg bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-slate-950 border border-dashed border-slate-700 rounded-xl p-4 space-y-2 text-xs">
+              <p className="text-base font-bold text-white">
+                {selectedTicketModal.event?.name || `Event #${selectedTicketModal.booking.event_id}`}
+              </p>
+              <p className="text-slate-400">
+                Booking ID: <span className="text-white font-mono">#{selectedTicketModal.booking.id}</span>
+              </p>
+              <p className="text-slate-400">
+                Tickets: <span className="text-white font-semibold">{selectedTicketModal.booking.tickets}</span>
+              </p>
+              <p className="text-slate-400">
+                Amount Paid:{' '}
+                <span className="text-emerald-400 font-bold">
+                  {formatINR(selectedTicketModal.booking.total_price)}
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
