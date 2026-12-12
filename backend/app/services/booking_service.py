@@ -1,20 +1,17 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from fastapi import HTTPException, status
-from sqlalchemy import update
 from sqlalchemy.orm import Session
-
 from app.models.audit_log import AuditLog
 from app.models.booking import Booking
 from app.models.event import Event
 from app.models.hold_waitlist import SeatHold, WaitlistEntry
+from app.models.user import User
 
-MAX_HOLD_TICKETS = 10
+DEFAULT_HOLD_TTL_MINUTES = 5
 MAX_HOLD_TTL_MINUTES = 15
 
 
 def to_utc(dt: datetime) -> datetime:
-    """Normalize any datetime to timezone-aware UTC so IST (+05:30) and other offsets never drift."""
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
@@ -22,200 +19,150 @@ def to_utc(dt: datetime) -> datetime:
 
 def record_audit(
     db: Session,
+    *,
     action: str,
-    details: str,
+    target_type: str = "",
+    target_id: int = 0,
+    details: str = "",
+    actor: Optional[User] = None,
     actor_user_id: Optional[int] = None,
-    event_id: Optional[int] = None,
-) -> None:
-    """Append an immutable domain audit log entry."""
-    db.add(
-        AuditLog(
-            action=action,
-            details=details,
-            actor_user_id=actor_user_id,
-            event_id=event_id,
-            created_at=datetime.now(timezone.utc),
-        )
+) -> AuditLog:
+    resolved_user_id = actor_user_id if actor_user_id is not None else (actor.id if actor else None)
+    prefix_parts = [p for p in (target_type, f"#{target_id}" if target_id else "") if p]
+    prefix = f"[{' '.join(prefix_parts)}] " if prefix_parts else ""
+    entry = AuditLog(
+        actor_user_id=resolved_user_id,
+        action=action,
+        details=f"{prefix}{details}".strip(),
+    )
+    db.add(entry)
+    return entry
+
+
+def promote_waitlist(db: Session, event: Event) -> int:
+    """Promote queued waitlist entries in FIFO order while seats and future window allow."""
+    if to_utc(event.date_time) <= datetime.now(timezone.utc):
+        return 0
+
+    promoted_count = 0
+    waiting_entries = (
+        db.query(WaitlistEntry)
+        .filter(WaitlistEntry.event_id == event.id, WaitlistEntry.status == "waiting")
+        .order_by(WaitlistEntry.id.asc())
+        .all()
     )
 
+    for entry in waiting_entries:
+        if event.seats_available >= entry.tickets:
+            event.seats_available -= entry.tickets
+            total_price = round(float(event.ticket_price) * int(entry.tickets), 2)
+            booking = Booking(
+                user_id=entry.user_id,
+                event_id=event.id,
+                tickets=entry.tickets,
+                total_price=total_price,
+                status="confirmed",
+            )
+            db.add(booking)
+            db.flush()
+            entry.status = "promoted"
+            promoted_count += 1
+            record_audit(
+                db,
+                actor_user_id=entry.user_id,
+                action="WAITLIST_PROMOTED",
+                target_type="booking",
+                target_id=booking.id,
+                details=f"FIFO promoted waitlist #{entry.id} into booking #{booking.id} ({entry.tickets} tickets)",
+            )
 
-def release_expired_holds(db: Session, event_id: Optional[int] = None) -> None:
-    """Release any active seat holds whose TTL has expired and return seats to inventory."""
+    return promoted_count
+
+
+def release_expired_holds(db: Session, event_id: Optional[int] = None) -> int:
+    """Release any active seat holds past expires_at and refill seats."""
     now = datetime.now(timezone.utc)
     query = db.query(SeatHold).filter(SeatHold.status == "active")
     if event_id is not None:
         query = query.filter(SeatHold.event_id == event_id)
 
-    for hold in query.all():
+    active_holds = query.all()
+    released = 0
+    for hold in active_holds:
         if to_utc(hold.expires_at) <= now:
             hold.status = "expired"
-            db.execute(
-                update(Event)
-                .where(Event.id == hold.event_id)
-                .values(seats_available=Event.seats_available + hold.tickets)
-            )
+            ev = db.query(Event).filter(Event.id == hold.event_id).first()
+            if ev:
+                ev.seats_available += hold.tickets
+                promote_waitlist(db, ev)
             record_audit(
                 db,
-                action="HOLD_EXPIRED",
-                details=f"Expired hold #{hold.id} returned {hold.tickets} seat(s)",
                 actor_user_id=hold.user_id,
-                event_id=hold.event_id,
+                action="HOLD_EXPIRED",
+                target_type="hold",
+                target_id=hold.id,
+                details=f"Expired hold #{hold.id} and restored {hold.tickets} seats",
             )
-
-
-def promote_waitlist(db: Session, event: Event) -> None:
-    """Promote waiting FIFO entries only when the event is in the future and has available seats."""
-    if to_utc(event.date_time) <= datetime.now(timezone.utc):
-        return
-
-    waiting_entries = (
-        db.query(WaitlistEntry)
-        .filter(WaitlistEntry.event_id == event.id, WaitlistEntry.status == "waiting")
-        .order_by(WaitlistEntry.created_at.asc(), WaitlistEntry.id.asc())
-        .all()
-    )
-
-    for entry in waiting_entries:
-        db.refresh(event)
-        if event.seats_available < entry.tickets:
-            continue
-
-        updated = db.execute(
-            update(Event)
-            .where(Event.id == event.id, Event.seats_available >= entry.tickets)
-            .values(seats_available=Event.seats_available - entry.tickets)
-        )
-        if updated.rowcount == 0:
-            continue
-
-        total_price = round(float(event.ticket_price) * int(entry.tickets), 2)
-        booking = Booking(
-            user_id=entry.user_id,
-            event_id=event.id,
-            tickets=entry.tickets,
-            total_price=total_price,
-            status="confirmed",
-            booked_at=datetime.now(timezone.utc),
-        )
-        db.add(booking)
-        entry.status = "promoted"
-
-        record_audit(
-            db,
-            action="WAITLIST_PROMOTED",
-            details=f"Promoted waitlist #{entry.id} into booking for {entry.tickets} ticket(s) (₹{total_price})",
-            actor_user_id=entry.user_id,
-            event_id=event.id,
-        )
+            released += 1
+    return released
 
 
 def create_seat_hold(
     db: Session,
-    event_id: int,
-    user_id: int,
+    *,
+    user: User,
+    event: Event,
     tickets: int,
-    ttl_minutes: int = 5,
+    ttl_minutes: int = DEFAULT_HOLD_TTL_MINUTES,
 ) -> SeatHold:
-    """Atomically lock seats for a short checkout window with strict bounds and future-event guard."""
-    if tickets < 1 or tickets > MAX_HOLD_TICKETS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Hold quantity must be between 1 and {MAX_HOLD_TICKETS} tickets",
-        )
-    if ttl_minutes < 1 or ttl_minutes > MAX_HOLD_TTL_MINUTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Hold duration must be between 1 and {MAX_HOLD_TTL_MINUTES} minutes",
-        )
-
-    event = db.query(Event).filter(Event.id == event_id).first()
-    if not event:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
-
-    if to_utc(event.date_time) <= datetime.now(timezone.utc):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot hold seats for past events",
-        )
-
-    release_expired_holds(db, event_id=event.id)
-
-    updated = db.execute(
-        update(Event)
-        .where(Event.id == event.id, Event.seats_available >= tickets)
-        .values(seats_available=Event.seats_available - tickets)
-    )
-    if updated.rowcount == 0:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Not enough seats available to place hold",
-        )
-
+    bounded_ttl = max(1, min(int(ttl_minutes), MAX_HOLD_TTL_MINUTES))
     now = datetime.now(timezone.utc)
+    event.seats_available -= tickets
+
     hold = SeatHold(
-        user_id=user_id,
+        user_id=user.id,
         event_id=event.id,
         tickets=tickets,
-        expires_at=now + timedelta(minutes=ttl_minutes),
+        expires_at=now + timedelta(minutes=bounded_ttl),
         status="active",
-        created_at=now,
     )
     db.add(hold)
+    db.flush()
     record_audit(
         db,
-        action="HOLD_CREATED",
-        details=f"Held {tickets} seat(s) for {ttl_minutes} min(s)",
-        actor_user_id=user_id,
-        event_id=event.id,
+        actor=user,
+        action="SEAT_HOLD_CREATED",
+        target_type="hold",
+        target_id=hold.id,
+        details=f"Held {tickets} seats for event {event.event_code} ({bounded_ttl}m TTL)",
     )
     return hold
 
 
-def confirm_seat_hold(db: Session, hold_id: int, user_id: int) -> Booking:
-    """Convert an active non-expired seat hold into a confirmed booking at exact ticket_price * tickets."""
-    hold = db.query(SeatHold).filter(SeatHold.id == hold_id).first()
-    if not hold:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seat hold not found")
-    if hold.user_id != user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your seat hold")
-    if hold.status != "active":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot confirm hold with status '{hold.status}'",
-        )
-
-    now = datetime.now(timezone.utc)
-    if to_utc(hold.expires_at) <= now:
-        hold.status = "expired"
-        db.execute(
-            update(Event)
-            .where(Event.id == hold.event_id)
-            .values(seats_available=Event.seats_available + hold.tickets)
-        )
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Seat hold has expired")
-
-    event = db.query(Event).filter(Event.id == hold.event_id).first()
-    if not event:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
-
+def confirm_seat_hold(
+    db: Session,
+    *,
+    hold: SeatHold,
+    event: Event,
+    user: User,
+) -> Booking:
+    hold.status = "confirmed"
     total_price = round(float(event.ticket_price) * int(hold.tickets), 2)
     booking = Booking(
-        user_id=user_id,
+        user_id=user.id,
         event_id=event.id,
         tickets=hold.tickets,
         total_price=total_price,
         status="confirmed",
-        booked_at=now,
     )
     db.add(booking)
     db.flush()
-
-    hold.status = "confirmed"
     record_audit(
         db,
-        action="BOOKING_CONFIRMED",
-        details=f"Confirmed booking #{booking.id} from hold #{hold.id} for {hold.tickets} ticket(s) (₹{total_price})",
-        actor_user_id=user_id,
-        event_id=event.id,
+        actor=user,
+        action="HOLD_CONFIRMED",
+        target_type="booking",
+        target_id=booking.id,
+        details=f"Confirmed hold #{hold.id} into booking #{booking.id} (total {total_price})",
     )
     return booking

@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.audit_log import AuditLog
@@ -84,17 +85,24 @@ def book_event_tickets(
     if payload.tickets <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ticket count must be positive")
 
-    if event.seats_available < payload.tickets:
+    updated = db.execute(
+        text(
+            "UPDATE events "
+            "SET seats_available = seats_available - :tickets "
+            "WHERE id = :event_id AND seats_available >= :tickets"
+        ),
+        {"tickets": int(payload.tickets), "event_id": int(event_id)},
+    )
+    if updated.rowcount == 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not enough seats available")
 
+    db.refresh(event)
     total_price = round(float(event.ticket_price) * int(payload.tickets), 2)
-    event.seats_available -= payload.tickets
 
     booking = Booking(
         user_id=current_user.id,
         event_id=event.id,
         tickets=payload.tickets,
-        unit_price=float(event.ticket_price),
         total_price=total_price,
         status="confirmed",
     )
@@ -114,10 +122,10 @@ def book_event_tickets(
     record_audit(
         db,
         actor=current_user,
-        action="BOOKING_CREATED",
+        action="BOOKING_CONFIRMED",
         target_type="booking",
         target_id=booking.id,
-        details=f"Booked {booking.tickets} tickets for event {event.event_code} (total {booking.total_price})",
+        details=f"Confirmed {booking.tickets} tickets for event {event.event_code} (total {booking.total_price})",
     )
     db.commit()
     db.refresh(booking)
@@ -305,6 +313,35 @@ def join_waitlist(
     db.commit()
     db.refresh(entry)
     return entry
+
+
+@router.get("/admin/analytics")
+def get_admin_analytics(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    confirmed_bookings = db.query(Booking).filter(Booking.status == "confirmed").all()
+    events_by_id = {ev.id: ev for ev in db.query(Event).all()}
+
+    total_revenue = round(sum(float(b.total_price or 0.0) for b in confirmed_bookings), 2)
+    total_tickets_sold = sum(int(b.tickets or 0) for b in confirmed_bookings)
+    by_category: dict = {}
+
+    for b in confirmed_bookings:
+        ev = events_by_id.get(b.event_id)
+        cat = (ev.category if ev and ev.category else "general")
+        if cat not in by_category:
+            by_category[cat] = {"revenue": 0.0, "tickets": 0, "bookings": 0}
+        by_category[cat]["revenue"] = round(by_category[cat]["revenue"] + float(b.total_price or 0.0), 2)
+        by_category[cat]["tickets"] += int(b.tickets or 0)
+        by_category[cat]["bookings"] += 1
+
+    return {
+        "total_revenue": total_revenue,
+        "total_tickets_sold": total_tickets_sold,
+        "confirmed_bookings_count": len(confirmed_bookings),
+        "by_category": by_category,
+    }
 
 
 @router.get("/admin/audit-logs", response_model=List[AuditLogResponse])

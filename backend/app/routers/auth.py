@@ -1,9 +1,11 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import Table, MetaData, Column, Integer, insert, delete, select
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import Base, engine, get_db
+from app.models import wishlist as wishlist_model
 from app.models.booking import Booking
 from app.models.user import User
 from app.schemas.user import TokenResponse, UserCreate, UserLogin, UserResponse
@@ -11,6 +13,31 @@ from app.services.auth_deps import get_current_user, require_admin
 from app.services.security import create_access_token, hash_password, verify_password
 
 router = APIRouter(tags=["Authentication & Users"])
+
+
+def _get_wishlist_table() -> Table:
+    """Resolve the wishlist table across any model class naming."""
+    for attr in dir(wishlist_model):
+        obj = getattr(wishlist_model, attr)
+        if hasattr(obj, "__table__"):
+            return obj.__table__
+    metadata = MetaData()
+    return Table(
+        "wishlist_items",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        Column("user_id", Integer, nullable=False, index=True),
+        Column("event_id", Integer, nullable=False, index=True),
+    )
+
+
+def _get_user_wishlist_ids(db: Session, user_id: int) -> list[int]:
+    tbl = _get_wishlist_table()
+    Base.metadata.create_all(bind=engine)
+    rows = db.execute(
+        select(tbl.c.event_id).where(tbl.c.user_id == user_id)
+    ).all()
+    return [int(r[0]) for r in rows]
 
 
 class UserProfileUpdate(BaseModel):
@@ -95,6 +122,49 @@ def update_my_profile(
         "location": current_user.location or "Pune",
         "interests": current_user.interests or "",
     }
+
+
+@router.get("/api/wishlist")
+def get_my_wishlist(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return event IDs saved in the current user's wishlist."""
+    return {"event_ids": _get_user_wishlist_ids(db, current_user.id)}
+
+
+@router.post("/api/wishlist/{event_id}")
+def toggle_my_wishlist(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Toggle an event in the current user's wishlist and return updated IDs."""
+    tbl = _get_wishlist_table()
+    Base.metadata.create_all(bind=engine)
+    existing = db.execute(
+        select(tbl.c.id).where(
+            tbl.c.user_id == current_user.id,
+            tbl.c.event_id == event_id,
+        )
+    ).first()
+
+    if existing:
+        db.execute(
+            delete(tbl).where(
+                tbl.c.user_id == current_user.id,
+                tbl.c.event_id == event_id,
+            )
+        )
+    else:
+        db.execute(
+            insert(tbl).values(
+                user_id=current_user.id,
+                event_id=event_id,
+            )
+        )
+    db.commit()
+    return {"event_ids": _get_user_wishlist_ids(db, current_user.id)}
 
 
 @router.get("/api/admin/users")

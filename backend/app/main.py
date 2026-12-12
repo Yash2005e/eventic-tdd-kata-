@@ -23,6 +23,7 @@ def _ensure_columns():
             "image_url": "VARCHAR",
             "initial_seats": "INTEGER",
             "created_by_user_id": "INTEGER",
+            "created_at": "DATETIME",
         },
         "idempotency_records": {
             "payload_hash": "VARCHAR",
