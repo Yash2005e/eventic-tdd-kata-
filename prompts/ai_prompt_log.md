@@ -1,3 +1,6 @@
+# Tool = Gemini
+  Complete Chat Link : https://share.gemini.google/ExccHFYEx3CP
+
 # AI Prompt Log — Eventic TDD Kata
 
 ## 1. Architecture & Monorepo Setup
