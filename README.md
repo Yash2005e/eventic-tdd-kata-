@@ -1,103 +1,133 @@
-```markdown:Project Documentation:README.md
-# Eventic — Event Ticket Booking System (TDD Kata)
+# 🎟️ Eventic: Event Ticket Booking System
 
-A full-stack Event Ticket Booking platform built with **FastAPI**, **SQLAlchemy**, **React**, and **Tailwind CSS** using strict **Test-Driven Development (Red-Green-Refactor)** discipline.
+A full-stack ticket booking app with role-based access, oversell-safe booking and an interactive 3D seat preview. Built for the Incubyte TDD kata.
 
----
+**🔗 Live demo:** https://incubyte-eventic-tdd.vercel.app
 
-## Features & Engineering Highlights
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?logo=react&logoColor=61DAFB)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?logo=tailwindcss&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-000000?logo=threedotjs&logoColor=white)
+![Postgres](https://img.shields.io/badge/Postgres-4169E1?logo=postgresql&logoColor=white)
 
-- **JWT Authentication & Role-Based Access Control (RBAC):**
-  - Secure registration & login with `bcrypt` password hashing and Bearer JWT tokens.
-  - Strict separation between `user` and `admin` privileges.
-- **Event Management & Multi-Filter Search:**
-  - Admin CRUD endpoints (`POST`, `PUT`, `DELETE`) with unique `event_code` validation.
-  - Upcoming-events feed automatically filters out past events.
-  - Flexible multi-parameter search (`name`, `venue`, `category`, `start_date`, `end_date`, `min_price`, `max_price`).
-- **Concurrency-Safe Ticket Booking & Seat Inventory:**
-  - Atomic conditional SQL updates + critical-section locking prevent overselling even under simultaneous multi-threaded booking bursts.
-  - Price snapshots (`total_price`) preserve exact purchase amounts even if ticket prices change later.
-  - Booking cancellations restore seats to inventory while preventing double-cancellations or post-event cancellations.
-  - Admin seat top-ups (`POST /api/events/:id/add-seats`) dynamically replenish capacity.
+## 📸 Screenshots
 
----
+| Login and 3D preview | Event listing |
+|---|---|
+| ![Login page](screenshots/login.png) | ![Event listing](screenshots/events.png) |
 
-## Quick Start
+| Event details | My bookings |
+|---|---|
+| ![Event details popup](screenshots/event-details.png) | ![My bookings](screenshots/bookings.png) |
 
-### 1. Backend Setup & Seed Data
+| Admin console | Mobile view |
+|---|---|
+| ![Admin console](screenshots/admin.png) | <img src="screenshots/mobile.png" alt="Mobile view" width="260"> |
+
+## ✨ Features
+
+**Users**
+- Register and sign in (password of at least 8 characters)
+- Browse, search and filter upcoming events
+- Book and cancel tickets, with seats returned to inventory
+- Save events to your favorites
+- Switch between Default, Dark and White themes
+- Explore a sample 3D arena: hover a seat for details, click to see its view
+
+**Admin**
+- Create, edit and delete events, and add seats
+- View analytics and audit logs
+
+**Booking safety**
+- Atomic conditional updates prevent overselling under parallel requests
+- Temporary seat holds (5 minutes by default) and idempotency keys
+- Events with bookings cannot be deleted
+- Booking totals are stored at purchase time
+- A login token only opens the account it was issued to
+
+## 🧱 Tech stack
+
+| Layer | Tools |
+|---|---|
+| Frontend | React, Vite, Tailwind CSS, Three.js |
+| Backend | FastAPI, SQLAlchemy, Pydantic, JWT, bcrypt |
+| Database | SQLite (local), Postgres (production) |
+| Testing | Pytest, Vitest |
+| Hosting | Vercel |
+
+```
+backend/    app/ (models, routers, schemas, services), tests/, seed.py
+frontend/   src/ (App.jsx, components/, __tests__/)
+prompts/    AI prompt log
+```
+
+## 🚀 Run locally
+
+**Backend**
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows Git Bash:
-source .venv/Scripts/activate
-# macOS/Linux:
-# source .venv/bin/activate
-
-python -m pip install -r requirements.txt
+source .venv/Scripts/activate      # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+export ADMIN_EMAIL="you@example.com"
+export ADMIN_PASSWORD="at-least-12-characters"
 python seed.py
 uvicorn app.main:app --reload
 ```
 
-API runs at `http://localhost:8000` (Interactive Swagger Docs at `http://localhost:8000/docs`).
+API docs: http://localhost:8000/docs
 
-**Pre-seeded Demo Credentials:**
-- **Admin:** `admin@eventic.com` / `Admin123!`
-- **User:** `user@eventic.com` / `User123!`
-
-### 2. Run Automated Test Suite & Coverage
-
-```bash
-cd backend
-python -m pytest -v --cov=app --cov-report=term-missing
-```
-
-### 3. Frontend Setup
+**Frontend** (second terminal)
 
 ```bash
 cd frontend
 npm install
+echo "VITE_API_URL=http://127.0.0.1:8000" > .env.local
 npm run dev
 ```
 
-Frontend runs at `http://localhost:5173`.
+Open http://localhost:5173.
 
----
+## 🔑 Access
 
-## My AI Usage
+- **Demo user:** `user@eventic.com` / `User123!`
+- **Admin:** created from private `ADMIN_EMAIL` and `ADMIN_PASSWORD` variables. It signs in through the same form.
 
-- **AI Assistant Used:** Gemini
-- **How AI Was Used:**
-  - Scaffolding the FastAPI + SQLAlchemy project architecture and React + Tailwind CSS user interface.
-  - Designing comprehensive Pytest test suites following the Red-Green-Refactor workflow, including multi-threaded concurrency stress tests for seat reservations.
-  - Troubleshooting Python 3.14 dependency wheel compatibility and Windows SQLite file-handle disposal in test teardown fixtures.
-- **Reflection:** Writing failing tests before any endpoint implementation caught edge cases early (such as price-snapshot immutability, past-event booking blocks, and Windows SQLite connection pooling locks) and kept every module focused and verifiable.
-```
-
----
-
-### Final Verification & Submission Bundle Check
-
-After saving `frontend/src/App.jsx` and `README.md`, run these final commands from `/d/eventic-tdd-kata-`:
+## 🧪 Tests
 
 ```bash
-cd /d/eventic-tdd-kata-
-
-# 1. Commit the frontend and README
-git add .
-git commit -m "feat: add React Tailwind frontend UI and comprehensive README
-
-
-Co-authored-by: Gemini <gemini@users.noreply.github.com>"
-
-# 2. Verify test suite passes cleanly one final time
-cd backend && python -m pytest -v --cov=app && cd ..
-
-# 3. Inspect full TDD commit history (RED -> GREEN commits)
-git log --oneline
-
-# 4. Generate your submission git bundle (with full history!)
-git bundle create eventic-tdd-kata.bundle --all
+cd backend && python -m pytest --cov=app
+cd frontend && npx vitest run
 ```
 
-Once `git bundle create eventic-tdd-kata.bundle --all` completes (and you've pushed to GitHub if applicable), you are 100% ready to submit!
+47 backend tests and 2 frontend tests.
+
+## ☁️ Deployment
+
+One Vercel project serves both apps (see `vercel.json`); `/api/*` goes to FastAPI.
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Postgres connection string (for example, Neon) |
+| `EVENTIC_SECRET_KEY` | Long random string for signing tokens |
+| `ADMIN_EMAIL` | Admin login |
+| `ADMIN_PASSWORD` | Admin password, 12+ characters |
+
+Leave `VITE_API_URL` unset on Vercel.
+
+## 🔭 Known limitations
+
+- The 3D arena is illustrative; bookings are by quantity, not by seat.
+- `App.jsx` should be split into pages and hooks.
+- Money is stored as floating point.
+- Frontend test coverage is small.
+
+## 🤖 My AI usage
+
+**Tools:** Gemini and Claude. Prompts are logged in [`prompts/`](prompts/).
+
+- **Gemini:** project scaffolding, early test suites, UI, and troubleshooting Python and SQLite setup issues.
+- **Claude:** code review, concurrency and validation fixes with regression tests, admin setup, the 3D seat preview, deployment fixes and this README.
+
+**Reflection:** Early features were built test-first. Later review showed that passing tests had missed race conditions on seat holds, so AI output needs adversarial testing and human checks, not just a green run.
