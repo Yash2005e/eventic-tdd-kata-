@@ -24,7 +24,8 @@ def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
     user = db.query(User).filter(User.id == int(user_id)).first()
-    if not user:
+    # A token must only ever open the account it was issued to, even if IDs are reused.
+    if not user or user.email != payload.get("email"):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user
 

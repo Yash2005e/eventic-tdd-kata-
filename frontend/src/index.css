@@ -13,3 +13,17 @@ button:focus-visible, .event-card:focus-visible { outline: 2px solid #fb923c; ou
 .pop { animation: pop .2s ease-out; }
 @keyframes pop { from { opacity: 0; transform: scale(.95); } }
 @media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }
+
+main { min-width: 0; }
+@media (max-width: 640px) { table { display: block; overflow-x: auto; } }
+
+html[data-theme="dark"] :is([class^="bg-slate-950"], [class*=" bg-slate-950"]) { background-color: #000; }
+html[data-theme="dark"] :is([class^="bg-slate-900"], [class*=" bg-slate-900"]) { background-color: #0a0a0a; }
+html[data-theme="dark"] :is([class^="bg-gradient"], [class*=" bg-gradient"]) { background-image: none; background-color: #000; }
+
+html[data-theme="light"] body, html[data-theme="light"] :is([class^="bg-slate-950"], [class*=" bg-slate-950"]) { background-color: #f1f5f9; color: #0f172a; }
+html[data-theme="light"] :is([class^="bg-slate-900"], [class*=" bg-slate-900"]), html[data-theme="light"] :is([class^="bg-slate-800"], [class*=" bg-slate-800"]) { background-color: #fff; color: #0f172a; }
+html[data-theme="light"] :is([class^="bg-gradient"], [class*=" bg-gradient"]) { background-image: none; background-color: #f8fafc; color: #0f172a; }
+html[data-theme="light"] :is([class^="border-slate"], [class*=" border-slate"]) { border-color: #cbd5e1; }
+html[data-theme="light"] :is([class^="text-white"], [class*=" text-white"]):not([class*="bg-rose"]):not([class*="bg-emerald"]):not([class*="bg-orange"]):not([class*="bg-amber"]):not([class*="bg-red"]) { color: #0f172a; }
+html[data-theme="light"] :is(:is([class^="text-slate-200"], [class*=" text-slate-200"]), :is([class^="text-slate-300"], [class*=" text-slate-300"]), :is([class^="text-slate-400"], [class*=" text-slate-400"])) { color: #475569; }

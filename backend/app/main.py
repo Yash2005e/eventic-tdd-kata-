@@ -75,6 +75,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.middleware("http")
+async def never_cache(request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.get("/api/health")
+def deployment_check():
+    return {
+        "persistent_database": bool(os.getenv("DATABASE_URL")),
+        "stable_secret": bool(os.getenv("EVENTIC_SECRET_KEY") or os.getenv("JWT_SECRET_KEY")),
+    }
+
+
 app.include_router(auth.router)
 app.include_router(events.router)
 app.include_router(bookings.router)

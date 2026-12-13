@@ -99,7 +99,20 @@ export default function App() {
   const [interests, setInterests] = useState('Concerts, Tech, Sports');
 
   const [activeTab, setActiveTab] = useState('events');
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
+  const [theme, setTheme] = useState(() => localStorage.getItem('eventic_theme') || 'default');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('eventic_theme', theme);
+  }, [theme]);
+
+  // If another tab signs in or out, reload so this tab never shows the wrong account.
+  useEffect(() => {
+    const sync = (e) => e.key === 'eventic_token' && window.location.reload();
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   const [events, setEvents] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [profile, setProfile] = useState(null);
@@ -403,6 +416,18 @@ export default function App() {
     localStorage.removeItem('eventic_token');
     setToken('');
     setProfile(null);
+    setProfileForm({ name: '', age: '', contact_no: '', location: 'Pune', interests: '' });
+    setWishlistIds([]);
+    setAdminUsers([]);
+    setAuditLogs([]);
+    setAnalyticsData(null);
+    setSelectedCity('Pune');
+    setEmail('');
+    setPassword('');
+    setName('');
+    setAge('');
+    setContactNo('');
+    setActiveTab('events');
     setEvents([]);
     setBookings([]);
     setNotifications([]);
@@ -553,6 +578,12 @@ export default function App() {
         const data = await res.json();
         setWishlistIds(data.event_ids || []);
         showToast('Updated Your Favourites');
+      } else if (res.status === 401) {
+        handleLogout();
+        showToast('Session expired. Please sign in again.', 'error');
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.detail || 'Failed to update favourites', 'error');
       }
     } catch {
       showToast('Failed to update favourites', 'error');
@@ -836,7 +867,7 @@ export default function App() {
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">Age</label>
                     <input
@@ -860,7 +891,7 @@ export default function App() {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">City / Location</label>
                     <input
@@ -1062,10 +1093,10 @@ export default function App() {
       </header>
 
       {/* Main Shell: Left Sidebar + Content Canvas */}
-      <div className="max-w-[1440px] w-full mx-auto flex-1 flex gap-6 px-4 py-6">
+      <div className="max-w-[1440px] w-full mx-auto flex-1 flex flex-col md:flex-row gap-6 px-4 py-6">
         {sidebarOpen && (
-          <aside className="w-64 shrink-0 space-y-2">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-1 sticky top-28">
+          <aside className="w-full md:w-64 shrink-0 space-y-2">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 space-y-1 md:sticky md:top-28">
               <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-2">
                 {isAdmin ? 'Admin Console' : 'Your Account'}
               </p>
@@ -1299,7 +1330,7 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => handleToggleWishlist(ev.id)}
-                                className={`absolute top-3 right-3 p-2 rounded-full backdrop-blur border transition ${
+                                className={`absolute z-10 top-3 right-3 p-2 rounded-full backdrop-blur border transition ${
                                   isFav
                                     ? 'bg-rose-600 border-rose-500 text-white'
                                     : 'bg-slate-950/75 border-slate-700 text-slate-300 hover:text-white'
@@ -1425,7 +1456,7 @@ export default function App() {
                     <h2 className="text-lg font-bold">Create New Event</h2>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs text-slate-400 mb-1">Event Code</label>
                       <input
@@ -1465,7 +1496,7 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs text-slate-400 mb-1">Venue</label>
                       <input
@@ -1490,7 +1521,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs text-slate-400 mb-1">Date &amp; Time</label>
                       <input
@@ -1601,7 +1632,7 @@ export default function App() {
                     <h2 className="text-lg font-bold">Analytics &amp; Insights</h2>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5">
                       <p className="text-[11px] text-slate-400">Confirmed Revenue</p>
                       <p className="text-xl font-bold text-emerald-400 mt-1">
@@ -1990,9 +2021,17 @@ export default function App() {
           {activeTab === 'settings' && (
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-xl space-y-3">
               <h2 className="text-lg font-bold">Settings</h2>
-              <p className="text-sm text-slate-300">
-                Default Currency: <span className="font-bold text-emerald-400">Indian Rupee (₹)</span>
-              </p>
+              <div>
+                <p className="text-sm text-slate-300 mb-2">Theme</p>
+                <div className="flex gap-2">
+                  {[['default', 'Default'], ['dark', 'Dark'], ['light', 'White']].map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={theme === id} onClick={() => setTheme(id)}
+                      className={`px-4 py-2 rounded-xl text-sm border ${theme === id ? 'bg-rose-600 border-rose-500 text-white' : 'border-slate-700 text-slate-300'}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <p className="text-sm text-slate-300">
                 Active City: <span className="font-bold text-white">{selectedCity}</span>
               </p>
@@ -2043,7 +2082,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Event Code</label>
                 <input
@@ -2077,7 +2116,7 @@ export default function App() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Venue</label>
                 <input
@@ -2100,7 +2139,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Date &amp; Time</label>
                 <input
