@@ -97,7 +97,8 @@ describe('Eventic Frontend', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /Demo User/i }));
+    fireEvent.change(screen.getByPlaceholderText('user@eventic.com'), { target: { value: 'user@eventic.com' } });
+    fireEvent.change(screen.getByPlaceholderText('••••••••'), { target: { value: 'User123!' } });
     const signInButtons = screen.getAllByRole('button', { name: /^Sign In$/i });
     fireEvent.click(signInButtons[signInButtons.length - 1]);
 

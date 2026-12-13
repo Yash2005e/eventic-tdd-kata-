@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   MapPin,
@@ -30,6 +30,10 @@ import {
   Link2,
   Edit3,
 } from 'lucide-react';
+
+import { EventDialog, LogoutDialog } from './components/Dialogs';
+
+const SeatView = lazy(() => import('./components/SeatView'));
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
@@ -155,6 +159,8 @@ export default function App() {
 
   const claims = useMemo(() => (token ? parseJwt(token) : null), [token]);
   const isAdmin = claims?.role === 'admin';
+  const [askLogout, setAskLogout] = useState(false);
+  const [detail, setDetail] = useState(null);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -373,18 +379,9 @@ export default function App() {
       }
 
       if (authMode === 'register') {
-        const loginRes = await fetch(`${API_BASE}/api/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
-        });
-        const loginData = await loginRes.json();
-        if (!loginRes.ok) throw new Error(loginData.detail || 'Login after register failed');
-        localStorage.setItem('eventic_token', loginData.access_token);
-        setToken(loginData.access_token);
-        const regNotifKey = `eventic_notifications_email_${email.toLowerCase()}`;
-        pushNotification('Account Created', `Welcome to Eventic, ${name || email}!`, regNotifKey);
-        showToast('Account created and signed in!');
+        setAuthMode('login');
+        setPassword('');
+        showToast('Account created. Sign in to continue.');
       } else {
         localStorage.setItem('eventic_token', data.access_token);
         setToken(data.access_token);
@@ -585,8 +582,8 @@ export default function App() {
     setLoading(true);
     try {
       const priceVal = Number(newEvent.ticket_price);
-      if (priceVal < 500 || priceVal > 3000) {
-        throw new Error('Ticket price must be between ₹500 and ₹3,000');
+      if (!(priceVal > 0)) {
+        throw new Error('Ticket price must be more than 0');
       }
       const isoDate = new Date(newEvent.date_time).toISOString();
       const res = await fetch(`${API_BASE}/api/events`, {
@@ -631,6 +628,7 @@ export default function App() {
       : new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     setEditImageMode(ev.image_url?.startsWith('data:') ? 'upload' : 'link');
     setEditingEvent({
+      description: ev.description || '',
       id: ev.id,
       event_code: ev.event_code,
       name: ev.name,
@@ -659,6 +657,7 @@ export default function App() {
         ticket_price: priceVal,
         seats_available: Number(editingEvent.seats_available),
         image_url: editingEvent.image_url?.trim() || null,
+        description: editingEvent.description || '',
       };
       if (editingEvent.date_time) {
         body.date_time = new Date(editingEvent.date_time).toISOString();
@@ -773,7 +772,7 @@ export default function App() {
 
   if (!token) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-rose-950 via-slate-950 to-slate-900 text-white flex items-center justify-center p-4">
+      <div className="min-h-screen bg-gradient-to-br from-rose-950 via-slate-950 to-slate-900 text-white flex flex-col lg:flex-row items-center justify-center gap-6 p-4">
         {toast && (
           <div
             className={`fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl text-sm font-medium ${
@@ -785,6 +784,9 @@ export default function App() {
           </div>
         )}
 
+        <div className="w-full max-w-2xl">
+          <Suspense fallback={<div className="h-80 lg:h-[30rem]" />}><SeatView tour /></Suspense>
+        </div>
         <div className="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-2xl p-8 shadow-2xl backdrop-blur">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-11 h-11 rounded-xl bg-rose-600 flex items-center justify-center shadow-lg shadow-rose-600/30">
@@ -912,34 +914,6 @@ export default function App() {
               {loading ? 'Please wait...' : authMode === 'register' ? 'Create Account' : 'Sign In'}
             </button>
           </form>
-
-          <div className="mt-6 pt-5 border-t border-slate-800 text-xs text-slate-400 space-y-2">
-            <p className="font-semibold text-slate-300">Seeded Demo Accounts:</p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setEmail('user@eventic.com');
-                  setPassword('UserPass123!');
-                }}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-              >
-                Demo User
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode('login');
-                  setEmail('admin@eventic.com');
-                  setPassword('AdminPass123!');
-                }}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
-              >
-                Demo Admin
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     );
@@ -1040,11 +1014,11 @@ export default function App() {
           <div className="flex items-center gap-3">
             <div className="hidden md:block text-right">
               <p className="text-xs font-semibold text-white">{profile?.name || claims?.email}</p>
-              <p className="text-[11px] text-slate-400">{selectedCity} • INR (₹)</p>
+              <p className="text-[11px] text-slate-400">{selectedCity}</p>
             </div>
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => setAskLogout(true)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-600 text-xs font-medium transition"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -1134,7 +1108,7 @@ export default function App() {
                     </h2>
                   </div>
                   <span className="text-xs text-slate-300 bg-slate-950/70 px-3 py-1 rounded-full border border-slate-800">
-                    {recommendedInCity.length} featured {isAdmin ? 'created events' : 'picks'} • ₹500 – ₹3,000
+                    {recommendedInCity.length} featured {isAdmin ? 'created events' : 'picks'}
                   </span>
                 </div>
 
@@ -1297,7 +1271,10 @@ export default function App() {
                     return (
                       <div
                         key={ev.id}
-                        className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-slate-700 transition"
+                        tabIndex={0}
+                        onClick={(e) => !e.target.closest('button,input') && setDetail(ev)}
+                        onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && setDetail(ev)}
+                        className="event-card bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col justify-between hover:border-slate-700 transition"
                       >
                         <div>
                           <div className="relative h-44 w-full bg-slate-950 overflow-hidden">
@@ -1430,6 +1407,10 @@ export default function App() {
                   onSubmit={handleCreateEvent}
                   className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4"
                 >
+              <textarea aria-label="Event description" placeholder="Event description" rows={3} maxLength={2000}
+                value={newEvent.description || ''}
+                onChange={(e) => setNewEvent({ ...newEvent, description: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
                   <div className="flex items-center gap-2">
                     <Plus className="w-5 h-5 text-rose-400" />
                     <h2 className="text-lg font-bold">Create New Event</h2>
@@ -1512,11 +1493,11 @@ export default function App() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">Price (₹500–₹3000)</label>
+                      <label className="block text-xs text-slate-400 mb-1">Price (₹)</label>
                       <input
                         type="number"
-                        min="500"
-                        max="3000"
+                        min="0.01" step="any"
+                        
                         step="1"
                         required
                         value={newEvent.ticket_price}
@@ -2040,6 +2021,10 @@ export default function App() {
             onSubmit={handleSaveEditedEvent}
             className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
+              <textarea aria-label="Event description" placeholder="Event description" rows={3} maxLength={2000}
+                value={editingEvent.description || ''}
+                onChange={(e) => setEditingEvent({ ...editingEvent, description: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm" />
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold">Edit Event</h3>
               <button
@@ -2339,6 +2324,21 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+      {askLogout && (
+        <LogoutDialog onNo={() => setAskLogout(false)} onYes={() => { setAskLogout(false); setDetail(null); handleLogout(); }} />
+      )}
+      {detail && (
+        <EventDialog
+          event={detail}
+          poster={getEventPoster(detail)}
+          price={formatINR(detail.ticket_price)}
+          qty={ticketCounts[detail.id] || 1}
+          onQty={(n) => setTicketCounts((prev) => ({ ...prev, [detail.id]: n }))}
+          canBook={!isAdmin && detail.seats_available > 0}
+          onBook={() => { setDetail(null); openCheckoutWithHold(detail); }}
+          onClose={() => setDetail(null)}
+        />
       )}
     </div>
   );

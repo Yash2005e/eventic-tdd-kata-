@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from jose import jwt
 from passlib.context import CryptContext
@@ -6,7 +7,7 @@ from passlib.context import CryptContext
 SECRET_KEY = (
     os.getenv("EVENTIC_SECRET_KEY")
     or os.getenv("JWT_SECRET_KEY")
-    or "dev-only-change-in-production"
+    or secrets.token_urlsafe(32)  # random per run when unset
 )
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24

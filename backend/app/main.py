@@ -1,8 +1,10 @@
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 from app.database import Base, engine
-from app.models import audit_log, booking, event, hold_waitlist, idempotency, otp, user, wishlist  # noqa: F401
+from app.models import audit_log, booking, event, hold_waitlist, idempotency, user, wishlist  # noqa: F401
 from app.routers import auth, bookings, events
 
 Base.metadata.create_all(bind=engine)
@@ -21,6 +23,7 @@ def _ensure_columns():
         "events": {
             "city": "VARCHAR DEFAULT 'Pune'",
             "image_url": "VARCHAR",
+            "description": "VARCHAR",
             "initial_seats": "INTEGER",
             "created_by_user_id": "INTEGER",
             "created_at": "DATETIME",
@@ -56,7 +59,7 @@ app = FastAPI(title="Eventic Ticket Booking API", version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

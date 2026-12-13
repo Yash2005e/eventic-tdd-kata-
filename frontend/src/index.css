@@ -1,3 +1,15 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+button { transition: transform .15s, box-shadow .15s, filter .15s; }
+button:not(:disabled):hover { transform: translateY(-2px); box-shadow: 0 8px 20px -8px #fb7185; filter: brightness(1.12); }
+button:not(:disabled):active { transform: translateY(0); }
+button:focus-visible, .event-card:focus-visible { outline: 2px solid #fb923c; outline-offset: 2px; }
+.event-card { cursor: pointer; transition: transform .25s, box-shadow .25s, border-color .25s; }
+.event-card:hover { transform: translateY(-6px); border-color: #f43f5e; box-shadow: 0 18px 40px -18px #f97316; }
+.event-card img { transition: transform .4s; }
+.event-card:hover img { transform: scale(1.06); }
+.pop { animation: pop .2s ease-out; }
+@keyframes pop { from { opacity: 0; transform: scale(.95); } }
+@media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }

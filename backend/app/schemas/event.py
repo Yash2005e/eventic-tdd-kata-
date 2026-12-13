@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class EventCreate(BaseModel):
@@ -13,6 +13,7 @@ class EventCreate(BaseModel):
     ticket_price: float = Field(..., gt=0)
     seats_available: int = Field(..., ge=0)
     image_url: Optional[str] = Field(default=None)
+    description: Optional[str] = Field(default=None, max_length=2000)
 
     @field_validator("event_code", "name", "venue", "category")
     @classmethod
@@ -32,6 +33,16 @@ class EventUpdate(BaseModel):
     ticket_price: Optional[float] = Field(default=None, gt=0)
     seats_available: Optional[int] = Field(default=None, ge=0)
     image_url: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=2000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_nulls(cls, data):
+        if isinstance(data, dict):
+            nulls = [k for k, v in data.items() if v is None and k != "image_url"]
+            if nulls:
+                raise ValueError(f"Fields cannot be null: {', '.join(nulls)}")
+        return data
 
     @field_validator("event_code", "name", "venue", "category")
     @classmethod
@@ -55,6 +66,7 @@ class EventResponse(BaseModel):
     seats_available: int
     initial_seats: Optional[int] = None
     image_url: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=2000)
     created_by_user_id: Optional[int] = None
 
     @field_validator("date_time", mode="after")

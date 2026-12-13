@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.audit_log import AuditLog
@@ -23,7 +24,9 @@ from app.schemas.booking import (
     WaitlistResponse,
 )
 from app.services.booking_service import (
+    claim,
     confirm_seat_hold,
+    give_seats,
     create_seat_hold,
     promote_waitlist,
     record_audit,
@@ -127,7 +130,18 @@ def book_event_tickets(
         target_id=booking.id,
         details=f"Confirmed {booking.tickets} tickets for event {event.event_code} (total {booking.total_price})",
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        record = (
+            db.query(IdempotencyRecord)
+            .filter_by(user_id=current_user.id, idempotency_key=idempotency_key)
+            .first()
+        )
+        if not record or record.payload_hash != payload_hash:
+            raise HTTPException(status_code=409, detail="Conflicting booking request")
+        return db.get(Booking, record.booking_id)
     db.refresh(booking)
     return booking
 
@@ -168,9 +182,10 @@ def cancel_booking(
             detail="Cannot cancel a booking after the event has started",
         )
 
-    booking.status = "cancelled"
+    if not claim(db, booking, "confirmed", "cancelled"):
+        raise HTTPException(status_code=400, detail="Booking is already cancelled")
     if event:
-        event.seats_available += booking.tickets
+        give_seats(db, event, booking.tickets)
         promote_waitlist(db, event)
 
     record_audit(
@@ -210,7 +225,7 @@ def hold_seats(
     if event.seats_available < payload.tickets:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not enough seats available for hold")
 
-    hold = create_seat_hold(db, user=current_user, event=event, tickets=payload.tickets)
+    hold = create_seat_hold(db, user=current_user, event=event, tickets=payload.tickets, ttl_minutes=payload.ttl_minutes)
     db.commit()
     db.refresh(hold)
     return hold
@@ -239,9 +254,9 @@ def confirm_hold(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Hold is already {hold.status}")
 
     if to_utc(hold.expires_at) <= datetime.now(timezone.utc):
-        hold.status = "expired"
-        event.seats_available += hold.tickets
-        promote_waitlist(db, event)
+        if claim(db, hold, "active", "expired"):
+            give_seats(db, event, hold.tickets)
+            promote_waitlist(db, event)
         db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Seat hold has expired")
 
@@ -263,11 +278,10 @@ def release_hold(
     if hold.user_id != current_user.id and current_user.role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to release this hold")
 
-    if hold.status == "active":
-        hold.status = "released"
+    if claim(db, hold, "active", "released"):
         event = db.query(Event).filter(Event.id == hold.event_id).first()
         if event:
-            event.seats_available += hold.tickets
+            give_seats(db, event, hold.tickets)
             if to_utc(event.date_time) > datetime.now(timezone.utc):
                 promote_waitlist(db, event)
         record_audit(

@@ -17,6 +17,7 @@ class Event(Base):
     seats_available = Column(Integer, nullable=False)
     initial_seats = Column(Integer, nullable=True)
     image_url = Column(String, nullable=True)
+    description = Column(String, nullable=True)
     created_by_user_id = Column(Integer, nullable=True, index=True)
     created_at = Column(
         DateTime(timezone=True),

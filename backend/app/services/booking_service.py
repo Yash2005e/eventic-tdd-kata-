@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from fastapi import HTTPException
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from app.models.audit_log import AuditLog
 from app.models.booking import Booking
@@ -39,6 +41,30 @@ def record_audit(
     return entry
 
 
+def take_seats(db: Session, event: Event, tickets: int) -> bool:
+    """Atomically reserve seats. False if not enough are left."""
+    result = db.execute(
+        update(Event)
+        .where(Event.id == event.id, Event.seats_available >= tickets)
+        .values(seats_available=Event.seats_available - tickets)
+    )
+    db.refresh(event)
+    return result.rowcount == 1
+
+
+def give_seats(db: Session, event: Event, tickets: int) -> None:
+    db.execute(update(Event).where(Event.id == event.id).values(seats_available=Event.seats_available + tickets))
+    db.refresh(event)
+
+
+def claim(db: Session, row, old: str, new: str) -> bool:
+    """Move a row from one status to another; only one concurrent caller wins."""
+    model = type(row)
+    result = db.execute(update(model).where(model.id == row.id, model.status == old).values(status=new))
+    db.refresh(row)
+    return result.rowcount == 1
+
+
 def promote_waitlist(db: Session, event: Event) -> int:
     """Promote queued waitlist entries in FIFO order while seats and future window allow."""
     if to_utc(event.date_time) <= datetime.now(timezone.utc):
@@ -53,8 +79,10 @@ def promote_waitlist(db: Session, event: Event) -> int:
     )
 
     for entry in waiting_entries:
-        if event.seats_available >= entry.tickets:
-            event.seats_available -= entry.tickets
+        if take_seats(db, event, entry.tickets):
+            if not claim(db, entry, "waiting", "promoted"):
+                give_seats(db, event, entry.tickets)
+                continue
             total_price = round(float(event.ticket_price) * int(entry.tickets), 2)
             booking = Booking(
                 user_id=entry.user_id,
@@ -65,7 +93,6 @@ def promote_waitlist(db: Session, event: Event) -> int:
             )
             db.add(booking)
             db.flush()
-            entry.status = "promoted"
             promoted_count += 1
             record_audit(
                 db,
@@ -90,10 +117,11 @@ def release_expired_holds(db: Session, event_id: Optional[int] = None) -> int:
     released = 0
     for hold in active_holds:
         if to_utc(hold.expires_at) <= now:
-            hold.status = "expired"
+            if not claim(db, hold, "active", "expired"):
+                continue
             ev = db.query(Event).filter(Event.id == hold.event_id).first()
             if ev:
-                ev.seats_available += hold.tickets
+                give_seats(db, ev, hold.tickets)
                 promote_waitlist(db, ev)
             record_audit(
                 db,
@@ -117,7 +145,8 @@ def create_seat_hold(
 ) -> SeatHold:
     bounded_ttl = max(1, min(int(ttl_minutes), MAX_HOLD_TTL_MINUTES))
     now = datetime.now(timezone.utc)
-    event.seats_available -= tickets
+    if not take_seats(db, event, tickets):
+        raise HTTPException(status_code=400, detail="Not enough seats available for hold")
 
     hold = SeatHold(
         user_id=user.id,
@@ -146,7 +175,8 @@ def confirm_seat_hold(
     event: Event,
     user: User,
 ) -> Booking:
-    hold.status = "confirmed"
+    if not claim(db, hold, "active", "confirmed"):
+        raise HTTPException(status_code=400, detail="Hold is no longer active")
     total_price = round(float(event.ticket_price) * int(hold.tickets), 2)
     booking = Booking(
         user_id=user.id,

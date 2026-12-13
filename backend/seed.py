@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 from app.database import Base, SessionLocal, engine
 from app.models.event import Event
@@ -13,18 +14,25 @@ def seed_data():
         # 1. Seed Users
         users = [
             {
-                "name": "Eventic Admin",
-                "email": "admin@eventic.com",
-                "hashed_password": hash_password("Admin123!"),
-                "role": "admin",
-            },
-            {
                 "name": "Yash Patil",
                 "email": "user@eventic.com",
                 "hashed_password": hash_password("User123!"),
                 "role": "user",
             },
         ]
+        # The single admin comes from environment variables, never from the code.
+        admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+        admin_password = os.getenv("ADMIN_PASSWORD", "")
+        if admin_email and len(admin_password) >= 12:
+            admin = db.query(User).filter(User.email == admin_email).first()
+            if not admin:
+                admin = User(name="Eventic Admin", email=admin_email)
+                db.add(admin)
+            admin.role = "admin"
+            admin.hashed_password = hash_password(admin_password)
+        else:
+            print("Admin not created: set ADMIN_EMAIL and ADMIN_PASSWORD (12+ characters).")
+
         for u in users:
             if not db.query(User).filter(User.email == u["email"]).first():
                 db.add(User(**u))
@@ -89,11 +97,11 @@ def seed_data():
         ]
         for e in events:
             if not db.query(Event).filter(Event.event_code == e["event_code"]).first():
-                db.add(Event(**e))
+                city = next((c for c in ("Mumbai", "Bengaluru", "Hyderabad") if c in e["venue"]), "Pune")
+                db.add(Event(**e, city=city))
 
         db.commit()
         print("Database seeded successfully!")
-        print("Admin Login: admin@eventic.com / Admin123!")
         print("User  Login: user@eventic.com  / User123!")
     finally:
         db.close()

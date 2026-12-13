@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Response
 from sqlalchemy import asc, desc
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -8,11 +8,17 @@ from app.models.booking import Booking
 from app.models.event import Event
 from app.models.hold_waitlist import SeatHold, WaitlistEntry
 from app.models.user import User
+from app.models.wishlist import WishlistItem
 from app.routers.auth import get_current_user, require_admin
 from app.schemas.event import AddSeatsRequest, EventCreate, EventResponse, EventUpdate
-from app.services.booking_service import promote_waitlist, record_audit, to_utc
+from app.services.booking_service import give_seats, promote_waitlist, record_audit, to_utc
 
 router = APIRouter(prefix="/api/events", tags=["events"])
+
+
+def _ensure_owner(event: Event, admin: User) -> None:
+    if event.created_by_user_id not in (None, admin.id):
+        raise HTTPException(status_code=403, detail="You can only manage your own events")
 
 
 @router.post("", response_model=EventResponse, status_code=status.HTTP_201_CREATED)
@@ -39,6 +45,7 @@ def create_event(
         seats_available=payload.seats_available,
         initial_seats=payload.seats_available,
         image_url=payload.image_url,
+        description=payload.description,
         created_by_user_id=current_user.id,
     )
     db.add(event)
@@ -158,6 +165,7 @@ def update_event(
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    _ensure_owner(event, current_user)
 
     updates = payload.model_dump(exclude_unset=True)
     if "event_code" in updates and updates["event_code"] != event.event_code:
@@ -201,9 +209,10 @@ def add_seats_to_event(
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    _ensure_owner(event, current_user)
 
     added = payload.resolved_seats
-    event.seats_available += added
+    give_seats(db, event, added)
     if event.initial_seats is None or event.seats_available > event.initial_seats:
         event.initial_seats = event.seats_available
 
@@ -223,8 +232,6 @@ def add_seats_to_event(
     return event
 
 
-from fastapi import Response, status
-
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_event(
@@ -235,6 +242,12 @@ def delete_event(
     event = db.query(Event).filter(Event.id == event_id).first()
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    _ensure_owner(event, current_user)
+
+    if db.query(Booking).filter(Booking.event_id == event.id).first():
+        raise HTTPException(status_code=409, detail="Cannot delete an event that has bookings")
+    for model in (SeatHold, WaitlistEntry, WishlistItem):
+        db.query(model).filter(model.event_id == event.id).delete()
 
     record_audit(
         db,
