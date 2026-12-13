@@ -26,7 +26,7 @@ A full-stack ticket booking app with role-based access, oversell-safe booking an
 
 | Admin console | Mobile view |
 |---|---|
-| ![Admin console]("D:\Screenshot 2026-12-13 151943.png") | <img src=""D:\Screenshot_20261213_152237.jpg"" alt="Mobile view" width="260"> |
+| ![Admin console](screenshots/admin.png) | <img src="screenshots/mobile.jpg" alt="Mobile view" width="260"> |
 
 ## ✨ Features
 
