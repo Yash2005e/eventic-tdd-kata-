@@ -375,7 +375,10 @@ export default function App() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || 'Authentication failed');
+        const message = Array.isArray(data.detail)
+          ? data.detail.map((d) => `${d.loc?.at(-1)}: ${d.msg}`).join('. ')
+          : data.detail;
+        throw new Error(message || 'Authentication failed');
       }
 
       if (authMode === 'register') {
@@ -902,8 +905,14 @@ export default function App() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
+                minLength={authMode === 'register' ? 8 : undefined}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:outline-none focus:border-rose-500"
               />
+              {authMode === 'register' && (
+                <p className={`mt-1 text-xs ${password.length >= 8 ? 'text-emerald-400' : 'text-slate-400'}`}>
+                  Password must be at least 8 characters.
+                </p>
+              )}
             </div>
 
             <button

@@ -59,3 +59,10 @@ def test_login_invalid_credentials_fails(client):
         },
     )
     assert response.status_code == 401
+
+
+def test_register_rejects_password_shorter_than_8(client):
+    body = {"name": "Om", "email": "om@example.com", "password": "1234567"}
+    assert client.post("/api/auth/register", json=body).status_code == 422
+    body["password"] = "12345678"
+    assert client.post("/api/auth/register", json=body).status_code == 201
