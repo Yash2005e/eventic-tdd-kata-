@@ -14,15 +14,15 @@ A full-stack ticket booking app with role-based access, oversell-safe booking an
 
 | Login and 3D preview | Event listing |
 |---|---|
-| ![Login page](screenshots/login.png) | ![Event listing](screenshots/events.png) |
+| ![Login page]("D:\Screenshot 2026-12-13 140248.png") | ![Event listing]("D:\Screenshot 2026-12-13 140738.png") |
 
 | Event details | My bookings |
 |---|---|
-| ![Event details popup](screenshots/event-details.png) | ![My bookings](screenshots/bookings.png) |
+| ![Event Booking Payment Simulation]("D:\Screenshot 2026-12-13 140905.png") ("D:\Screenshot 2026-12-13 140849.png") | ![My bookings]("D:\Screenshot 2026-12-13 151729.png") |
 
 | Admin console | Mobile view |
 |---|---|
-| ![Admin console](screenshots/admin.png) | <img src="screenshots/mobile.png" alt="Mobile view" width="260"> |
+| ![Admin console]("D:\Screenshot 2026-12-13 151943.png") | <img src=""D:\Screenshot_20261213_152237.jpg"" alt="Mobile view" width="260"> |
 
 ## ✨ Features
 
