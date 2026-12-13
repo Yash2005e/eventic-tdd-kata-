@@ -55,6 +55,16 @@ def _ensure_columns():
 
 _ensure_columns()
 
+# Vercel never runs seed.py itself, so create the admin and sample events on startup.
+if os.getenv("VERCEL"):
+    from sqlalchemy.exc import IntegrityError
+    from seed import seed_data
+
+    try:
+        seed_data()
+    except IntegrityError:
+        pass  # another instance seeded at the same moment
+
 app = FastAPI(title="Eventic Ticket Booking API", version="2.0.0")
 
 app.add_middleware(

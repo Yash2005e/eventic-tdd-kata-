@@ -1506,8 +1506,6 @@ export default function App() {
                       <input
                         type="number"
                         min="0.01" step="any"
-                        
-                        step="1"
                         required
                         value={newEvent.ticket_price}
                         onChange={(e) => setNewEvent({ ...newEvent, ticket_price: e.target.value })}
