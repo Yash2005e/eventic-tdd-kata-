@@ -35,7 +35,7 @@ import { EventDialog, LogoutDialog } from './components/Dialogs';
 
 const SeatView = lazy(() => import('./components/SeatView'));
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 const FEATURED_CITIES = ['Pune', 'Mumbai', 'Bengaluru', 'Delhi NCR', 'Hyderabad', 'Chennai'];
 
